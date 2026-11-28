@@ -54,6 +54,7 @@ final class Diary {
         }
         //noinspection ResultOfMethodCallIgnored
         tmp.renameTo(file(c));
+        PcSync.soon(c); // (🔄 3.1: the diary to the laptop in ~15 s, only when paired, on and his 📔 switch is on)
     }
 
     /** Adds his words to that day (today when no date). */

@@ -17,6 +17,7 @@ public class JarvisApp extends Application {
         try { WatchAlerts.schedule(this); } catch (Exception ignored) {} // the watch's half-hourly news (after a phone restart too)
         try { HomeCare.start(this); } catch (Exception ignored) {} // the home tablet: అమ్మగారు's day (only in home mode)
         try { CarBubble.hook(this); } catch (Exception ignored) {} // 🫧 the box: the small Jarvis over Google Maps while the car screen is away
+        try { PcSync.init(this); } catch (Exception ignored) {} // 🔄 3.1: notes / memories / missions / diary with the laptop (only when paired)
     }
 
     /**

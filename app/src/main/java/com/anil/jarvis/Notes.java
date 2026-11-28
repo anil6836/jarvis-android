@@ -34,6 +34,7 @@ final class Notes {
         JSONArray a = new JSONArray();
         for (JSONObject o : list) a.put(o);
         sp(c).edit().putString(key, a.toString()).apply();
+        if ("notes".equals(key)) PcSync.soon(c); // (🔄 3.1: notes to the laptop in ~15 s, only when paired and on)
     }
 
     static synchronized JSONObject add(Context c, String key, JSONObject o, int max) {

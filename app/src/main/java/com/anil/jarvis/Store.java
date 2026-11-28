@@ -87,6 +87,7 @@ final class Store {
 
     private void changed() {
         main.post(() -> { if (listener != null) listener.onStoreChanged(); });
+        PcSync.soon(); // (🔄 3.1: memories / missions to the laptop in ~15 s, only when paired and on)
     }
 
     private String newId(String prefix) {

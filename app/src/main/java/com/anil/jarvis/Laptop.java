@@ -60,10 +60,11 @@ final class Laptop {
             new Thread(() -> { try { new PcLink(old).send(PcLink.message("bye")); } catch (Exception ignored) {} }, "pc-bye").start();
         sp(c).edit().clear().putString("k", Base64.getEncoder().encodeToString(q.key)).putString("qr_name", q.name)
                 .putBoolean("ok", false).putLong("since", now() - 10).commit();
+        PcSync.reset(c); // (a new laptop gets everything on its first sync)
     }
 
     /** Everything about the laptop is forgotten on this phone. */
-    static void forget(Context c) { sp(c).edit().clear().commit(); }
+    static void forget(Context c) { sp(c).edit().clear().commit(); PcSync.reset(c); }
 
     /** The answer of one try (code / data: the laptop's, for jobs). */
     static final class Result {
@@ -306,8 +307,19 @@ final class Laptop {
                     e.putLong("seen", now);
                     break;
                 }
+                case "sync_req": case "sync_ack": case "edit": { // (🔄 3.1: the laptop asks for news / took a batch / changed a note)
+                    e.putLong("seen", now);
+                    try {
+                        JSONObject o = new JSONObject(m.json);
+                        if (m.kind.equals("sync_req")) PcSync.onRequest(c, o);
+                        else if (m.kind.equals("sync_ack")) PcSync.onAck(c, o);
+                        else PcSync.onEdit(c, o);
+                    } catch (JSONException ignored) {}
+                    break;
+                }
                 case "bye":
                     s.edit().clear().commit();
+                    PcSync.reset(c);
                     return m.kind.equals(want) ? m : null;
                 default:
                     continue; // (other kinds belong to later phases)
@@ -318,6 +330,7 @@ final class Laptop {
         StringBuilder ids = new StringBuilder();
         for (String id : seen) { if (ids.length() > 0) ids.append(','); ids.append(id); }
         if (s.contains("k")) s.edit().putString("ids", ids.toString()).commit();
+        PcSync.afterTake(c); // (🔄 one answer for whatever the laptop asked / changed)
         return found;
     }
 

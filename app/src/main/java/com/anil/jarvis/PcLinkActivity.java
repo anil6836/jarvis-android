@@ -20,6 +20,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -42,11 +43,12 @@ public class PcLinkActivity extends Activity {
     private static final int REQ_CAM = 83;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService work = Executors.newSingleThreadExecutor(), light = Executors.newSingleThreadExecutor();
-    private TextView msg, state, scanBtn, stLine;
-    private LinearLayout pairedRow, retryRow, camBox, jobsCard;
+    private TextView msg, state, scanBtn, stLine, syncLine;
+    private LinearLayout pairedRow, retryRow, camBox, jobsCard, syncCard;
+    private Switch syncOn, diaryOn;
     private EditText sayBox;
     private CamView cam;
-    private boolean scanning, busy, decoding;
+    private boolean scanning, busy, decoding, quiet; // quiet: switches set from saved state (no sending)
 
     private int dp(float v) { return Ui.dp(this, v); }
 
@@ -119,6 +121,42 @@ public class PcLinkActivity extends Activity {
         jn.setPadding(0, dp(8), 0, 0);
         jobsCard.addView(jn);
 
+        // 🔄 3.1: notes / memories / missions / diary on the laptop too
+        syncCard = card(box, "🔄 నోట్స్ sync (లాప్‌టాప్‌తో)");
+        syncCard.addView(Ui.text(this, "🧠 జ్ఞాపకాలు, 🎯 మిషన్లు, 📝 నోట్స్, 📔 డైరీ లాప్‌టాప్ Jarvis PC లో కూడా (అక్కడ 📚 బటన్). ఏ వైపు జోడించినా / తీసేసినా రెండో వైపు కూడా అవుతుంది. "
+                + "అసలు కాపీ ఈ ఫోన్‌దే; లాప్‌టాప్‌లో Windows తాళంతో ఉంటుంది. keys, OTPలు, call వివరాలు, డబ్బు SMS అంకెలు, అమ్మ మాటలు ఎప్పుడూ వెళ్లవు. "
+                + "లాప్‌టాప్ మార్పులు: Jarvis తెరిచినప్పుడు, లేదా ప్రతి అరగంటకి.", 12.5f, Ui.MUTED));
+        syncLine = Ui.text(this, "", 13.5f, Ui.TEXT);
+        syncLine.setPadding(0, dp(8), 0, 0);
+        syncCard.addView(syncLine);
+        syncOn = toggle(syncCard, "🔄 నోట్స్ / జ్ఞాపకాలు / మిషన్లు sync", PcSync.on(this));
+        diaryOn = toggle(syncCard, "📔 డైరీ కూడా", PcSync.diary(this));
+        syncOn.setOnCheckedChangeListener((v, on) -> {
+            if (quiet) return;
+            if (!on) {
+                new AlertDialog.Builder(this).setMessage("sync ఆపితే లాప్‌టాప్‌లోని కాపీ తీసేస్తుంది (ఫోన్‌లోవి అలాగే ఉంటాయి). ఆపాలా?")
+                        .setPositiveButton("ఆపు", (d, w) -> syncSwitch(false))
+                        .setNegativeButton("వద్దు", (d, w) -> { quiet = true; syncOn.setChecked(true); quiet = false; })
+                        .setOnCancelListener(d -> { quiet = true; syncOn.setChecked(true); quiet = false; }).show();
+            } else syncSwitch(true);
+        });
+        diaryOn.setOnCheckedChangeListener((v, on) -> {
+            if (quiet) return;
+            say(on ? "📔 డైరీ లాప్‌టాప్‌కి పంపుతున్నాను…" : "📔 లాప్‌టాప్‌లోని డైరీ కాపీ తీసేయమని చెబుతున్నాను…");
+            work.execute(() -> { PcSync.setDiary(this, on); main.post(() -> { say(on ? "📔 డైరీ కూడా sync అవుతుంది." : "📔 డైరీ ఇక లాప్‌టాప్‌కి వెళ్లదు."); refresh(); }); });
+        });
+        LinearLayout sr = row(syncCard);
+        sr.addView(button("🔄 ఇప్పుడే sync", v -> {
+            say("🔄 లాప్‌టాప్‌తో పోల్చుతున్నాను…");
+            work.execute(() -> {
+                PcSync.checkNow(this);
+                boolean sent = false;
+                try { sent = PcSync.push(this, false, null, null, true); } catch (Exception ignored) {}
+                boolean s = sent;
+                main.post(() -> { say(s ? "🔄 పంపాను. లాప్‌టాప్ ఆన్‌లో ఉంటే కొన్ని సెకన్లలో తీసుకుంటుంది." : "⚠️ ఇప్పుడు పంపలేకపోయాను (ఇంటర్నెట్ చూడండి)."); refresh(); });
+            });
+        }));
+
         // the QR
         LinearLayout qc = card(box, "📷 QR తో జత");
         qc.addView(Ui.text(this, "1) లాప్‌టాప్‌లో Jarvis PC తెరిచి ⚙️ Settings → 📱 ఫోన్ జత → \"🔲 QR తయారుచేయి\" నొక్కండి.\n"
@@ -139,7 +177,8 @@ public class PcLinkActivity extends Activity {
         LinearLayout wc = card(box, "ఇది ఏం చేస్తుంది");
         wc.addView(Ui.text(this, "✅ దశ 1: జత చేయడం, \"ల్యాప్‌టాప్ ఆన్‌లో ఉందా?\" (మాటతో కూడా), జత తీసేయడం.\n"
                 + "✅ దశ 2: ఫోన్ / వాచ్ నుంచి లాప్‌టాప్ పనులు (లాక్, సౌండ్, పాటలు, యాప్ తెరువు, YouTube…); నిద్ర / షట్‌డౌన్ మిమ్మల్ని అడిగాకే.\n"
-                + "🔜 త్వరలో (దశ 3): నోట్స్ / జ్ఞాపకాలు రెండింట్లో ఒకేలా.", 13.5f, Ui.MUTED));
+                + "✅ దశ 3.1: 🧠 జ్ఞాపకాలు, 🎯 మిషన్లు, 📝 నోట్స్, 📔 డైరీ రెండింట్లో ఒకేలా (పైన 🔄 కార్డ్).\n"
+                + "🔜 త్వరలో (దశ 3.2 / 3.3): ఫోన్‌లో చేసిన 3D / games / circuits / PCB లాప్‌టాప్‌లో పెద్దగా; లాప్‌టాప్‌లోనే తయారీ.", 13.5f, Ui.MUTED));
 
         sc.addView(box);
         setContentView(sc);
@@ -190,6 +229,13 @@ public class PcLinkActivity extends Activity {
         }
         pairedRow.setVisibility(ok ? View.VISIBLE : View.GONE);
         jobsCard.setVisibility(ok ? View.VISIBLE : View.GONE);
+        syncCard.setVisibility(ok ? View.VISIBLE : View.GONE);
+        syncLine.setText(PcSync.status(this));
+        quiet = true; // (setting the switches from the saved state must not send anything)
+        syncOn.setChecked(PcSync.on(this));
+        diaryOn.setChecked(PcSync.diary(this));
+        diaryOn.setEnabled(PcSync.on(this));
+        quiet = false;
         String sl = Laptop.statusLine(this);
         stLine.setText(sl.isEmpty() ? "📊 నొక్కితే లాప్‌టాప్ బ్యాటరీ, సౌండ్ చూపిస్తుంది." : sl + "  (" + when(Laptop.sp(this).getLong("st_at", 0)) + ")");
         retryRow.setVisibility(key && !ok && !busy ? View.VISIBLE : View.GONE);
@@ -396,6 +442,26 @@ public class PcLinkActivity extends Activity {
         lp.topMargin = dp(12);
         parent.addView(c, lp);
         return c;
+    }
+
+    private void syncSwitch(boolean on) {
+        say(on ? "🔄 sync ఆన్: అన్నీ లాప్‌టాప్‌కి పంపుతున్నాను…" : "⏸ sync ఆఫ్: లాప్‌టాప్ కాపీ తీసేయమని చెబుతున్నాను…");
+        work.execute(() -> {
+            PcSync.setOn(this, on);
+            PcSync.schedule(this);
+            main.post(() -> { say(on ? "🔄 sync ఆన్." : "⏸ sync ఆఫ్. లాప్‌టాప్‌లో కాపీ పోతుంది (ఫోన్‌లోవి అలాగే)."); refresh(); });
+        });
+    }
+
+    private Switch toggle(LinearLayout parent, String label, boolean on) {
+        Switch s = new Switch(this);
+        s.setText(label);
+        s.setTextColor(Ui.TEXT);
+        s.setTextSize(15);
+        s.setChecked(on);
+        s.setPadding(0, dp(8), 0, dp(4));
+        parent.addView(s, new LinearLayout.LayoutParams(-1, -2));
+        return s;
     }
 
     private LinearLayout row(LinearLayout parent) {

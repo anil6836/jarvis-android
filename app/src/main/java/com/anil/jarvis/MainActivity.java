@@ -370,6 +370,7 @@ public class MainActivity extends Activity implements Tools.Host, VoiceIO.Listen
         }
         if (car != null) car.themeChanged(); // (the theme, his colour, the dance choice, Jarvis's look: from Settings)
         if (car == null && CarApps.homeOn(this)) CarApps.setHome(this, false); // (car mode off: the box's own Home again; the phone never has it)
+        try { PcSync.opened(this); } catch (Exception ignored) {} // 🔄 3.1: the laptop's note changes + our news (paired only; at most every 2 min)
         paused = false;
         visible = true;
         front = this;

@@ -28,7 +28,8 @@ final class PcLink {
     static final String QR_PREFIX = "jarvispc:";
     private static final Pattern QR = Pattern.compile("^jarvispc:1:([A-Za-z0-9_-]{43}):(.*)$", Pattern.DOTALL);
     private static final Pattern ID = Pattern.compile("^[0-9a-f]{16}$");
-    static final int WINDOW_S = 300, KEEP_IDS = 200;
+    static final int WINDOW_S = 300, KEEP_IDS = 200, LATE_S = 86400;
+    private static final int FILE_MAX = 16 * 1024 * 1024;
 
     final PcCrypto lock;
 
@@ -152,7 +153,10 @@ final class PcLink {
         if (t <= 0) return null;
         // a bye counts at any age (agreed with the PC side 28 Nov: an unpair on the laptop read late still unpairs here);
         // it is still locked and still taken only once
-        if (!kind.equals("bye") && (Math.abs(t - relayTime) > WINDOW_S || Math.abs(now - t) > WINDOW_S)) return null;
+        // 🔄 3.1: the laptop's sync_req / sync_ack / edit wait on the relay until this phone looks (every half hour or
+        // when Jarvis opens): taken up to a day old (the relay keeps 12 h), still locked, still only once.
+        boolean late = kind.equals("sync_req") || kind.equals("sync_ack") || kind.equals("edit");
+        if (!kind.equals("bye") && (late ? Math.abs(now - t) > LATE_S : Math.abs(t - relayTime) > WINDOW_S || Math.abs(now - t) > WINDOW_S)) return null;
         if (seen != null) {
             if (seen.contains(id)) return null;
             seen.add(id);
@@ -209,6 +213,7 @@ final class PcLink {
                     String m = PlantLink.str(l, "message");
                     if (m == null) continue;
                     String j = lock.open(m, PcCrypto.TO_PHONE);
+                    if (j == null && l.contains("\"attachment\"")) j = openFile(PlantLink.str(l, "url"));   // (🔄 a big batch: kept by the relay as a file)
                     if (j != null) out.add(new Raw(PlantLink.str(l, "id"), PlantLink.num(l, "time"), j));
                 }
             }
@@ -216,6 +221,31 @@ final class PcLink {
             c.disconnect();
         }
         return out;
+    }
+
+    /** A big message the relay keeps as a file: read only from the relay itself, opened with our key like any other. */
+    String openFile(String url) {
+        if (url == null || !url.startsWith(base + "/file/")) return null;
+        try {
+            HttpURLConnection c = open(url, "GET");
+            try {
+                if (c.getResponseCode() / 100 != 2) { drain(c); return null; }
+                java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+                try (InputStream in = c.getInputStream()) {
+                    byte[] t = new byte[8192];
+                    int n;
+                    while ((n = in.read(t)) > 0) {
+                        b.write(t, 0, n);
+                        if (b.size() > FILE_MAX) return null;
+                    }
+                }
+                return lock.open(new String(b.toByteArray(), StandardCharsets.UTF_8).trim(), PcCrypto.TO_PHONE);
+            } finally {
+                c.disconnect();
+            }
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private static HttpURLConnection open(String url, String method) throws IOException {
