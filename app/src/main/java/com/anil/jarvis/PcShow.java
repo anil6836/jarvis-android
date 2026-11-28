@@ -44,12 +44,14 @@ final class PcShow {
         if (!known(kind)) return new Laptop.Result(false, "ఇది ల్యాప్‌టాప్‌లో ఇంకా తెరుచుకోదు.");
         JSONObject saved = null;
         String thumb = null, hero = null;
+        long ver = 0;   // (3.3A: which version of the phone's file the laptop got)
         try {
-            if (kind.equals("pcb")) saved = Pcbs.load(c, key);
+            if (kind.equals("pcb")) { saved = Pcbs.load(c, key); ver = new File(Pcbs.dir(c), key + ".json").lastModified(); }
             else {
                 long at = Long.parseLong(key);
                 File dir = kind.equals("3d") ? Workshop.dir(c) : kind.equals("game") ? GameStudio.dir(c) : CircuitLab.dir(c);
                 saved = readJson(new File(dir, at + ".json"));
+                ver = new File(dir, at + ".json").lastModified();
                 thumb = b64(kind.equals("3d") ? Workshop.thumb(c, at) : kind.equals("game") ? GameStudio.thumb(c, at) : CircuitLab.thumb(c, at), 400_000);
                 if (kind.equals("game")) hero = GameStudio.heroB64(c, at);
             }
@@ -58,7 +60,7 @@ final class PcShow {
         String sid = PcCrypto.newId();
         String json;
         try {
-            json = PcShowCore.message(kind, key, saved, thumb, hero, kind.equals("3d") ? Workshop::partLabel : null, sid, PcCrypto.newId(), System.currentTimeMillis() / 1000);
+            json = PcShowCore.message(kind, key, saved, thumb, hero, kind.equals("3d") ? Workshop::partLabel : null, sid, PcCrypto.newId(), System.currentTimeMillis() / 1000, ver);
         } catch (PcShowCore.TooBig e) {
             return new Laptop.Result(false, "ఇది చాలా పెద్దది: ల్యాప్‌టాప్‌కి పంపలేను (9 MB దాటింది).");
         } catch (JSONException e) {

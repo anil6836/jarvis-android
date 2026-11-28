@@ -10,7 +10,8 @@ import org.json.JSONObject;
  * studioview.js). Only on his tap (💻 in the studio shelf), locked like every laptop message; the relay keeps a big one as a
  * file for 3 hours. Only what the page needs goes: the parts' code / the board / the design, the name, the small picture (and
  * a game's own hero picture). Never his keys, photos, voice, money or anything else. The spec is in jarvis-pc-plan.md
- * ("దశ 3.2"): phone → laptop show {sid, kind, key, at, item, thumb?}; laptop → phone shown {sid, ok, te, code?}.
+ * ("దశ 3.2"): phone → laptop show {sid, kind, key, at, ver, item, thumb?}; laptop → phone shown {sid, ok, te, code?}.
+ * (ver, 3.3A: the phone file's last-modified time; the laptop sends it back as "base" with its changes.)
  */
 final class PcShowCore {
     private PcShowCore() {}
@@ -71,10 +72,10 @@ final class PcShowCore {
     }
 
     /** The whole "show" message (locked by PcLink.send). Pure. */
-    static String message(String kind, String key, JSONObject saved, String thumbB64, String heroB64, Labels labels, String sid, String msgId, long tSec)
+    static String message(String kind, String key, JSONObject saved, String thumbB64, String heroB64, Labels labels, String sid, String msgId, long tSec, long ver)
             throws JSONException, TooBig {
         JSONObject m = new JSONObject().put("v", 1).put("id", msgId).put("t", tSec).put("k", "show")
-                .put("sid", sid).put("kind", kind).put("key", key).put("at", saved.optLong("at", 0)).put("item", item(kind, saved, heroB64, labels));
+                .put("sid", sid).put("kind", kind).put("key", key).put("at", saved.optLong("at", 0)).put("ver", ver).put("item", item(kind, saved, heroB64, labels));
         if (thumbB64 != null && !thumbB64.isEmpty() && thumbB64.length() <= 600_000) m.put("thumb", thumbB64);
         String s = m.toString();
         if (s.length() > MAX_CHARS) {

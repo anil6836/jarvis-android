@@ -339,6 +339,11 @@ final class Laptop {
                     } catch (JSONException ignored) {}
                     break;
                 }
+                case "put": { // (🗂️ 3.3A: a circuit / PCB made or changed on the laptop)
+                    e.putLong("seen", now);
+                    try { PcStudio.onPut(c, new JSONObject(m.json)); } catch (JSONException ignored) {}
+                    break;
+                }
                 case "bye":
                     s.edit().clear().commit();
                     PcSync.reset(c);
@@ -353,6 +358,7 @@ final class Laptop {
         for (String id : seen) { if (ids.length() > 0) ids.append(','); ids.append(id); }
         if (s.contains("k")) s.edit().putString("ids", ids.toString()).commit();
         PcSync.afterTake(c); // (🔄 one answer for whatever the laptop asked / changed)
+        PcStudio.afterTake(c); // (🗂️ 3.3A: one answer for the circuits / PCBs it sent)
         return found;
     }
 

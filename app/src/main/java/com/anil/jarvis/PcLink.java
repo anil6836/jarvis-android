@@ -155,7 +155,7 @@ final class PcLink {
         // it is still locked and still taken only once
         // 🔄 3.1: the laptop's sync_req / sync_ack / edit wait on the relay until this phone looks (every half hour or
         // when Jarvis opens): taken up to a day old (the relay keeps 12 h), still locked, still only once.
-        boolean late = kind.equals("sync_req") || kind.equals("sync_ack") || kind.equals("edit");
+        boolean late = kind.equals("sync_req") || kind.equals("sync_ack") || kind.equals("edit") || kind.equals("put"); // (3.3A: put too)
         if (!kind.equals("bye") && (late ? Math.abs(now - t) > LATE_S : Math.abs(t - relayTime) > WINDOW_S || Math.abs(now - t) > WINDOW_S)) return null;
         if (seen != null) {
             if (seen.contains(id)) return null;
