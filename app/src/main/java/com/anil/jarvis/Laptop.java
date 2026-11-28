@@ -27,7 +27,7 @@ final class Laptop {
     private Laptop() {}
 
     static final String PREFS = "pc_link_private";
-    static final int HELLO_WAIT_S = 25, PING_WAIT_S = 20, RESULT_WAIT_S = 25;
+    static final int HELLO_WAIT_S = 25, PING_WAIT_S = 20, RESULT_WAIT_S = 25, SHOW_WAIT_S = 40;
     /** The laptop's results by cid, for whoever waits for them (the phone screen, the voice tool and the watch may wait at once). */
     private static final Map<String, JSONObject> RESULTS = new ConcurrentHashMap<>();
 
@@ -145,6 +145,28 @@ final class Laptop {
     }
 
     /** A free sentence for the laptop's own brain ("ఈ స్క్రీన్‌లో ఏముంది?", his yes to its question). */
+    /**
+     * 🗂️ 3.2: one studio thing (built by PcShow) to the laptop, then up to SHOW_WAIT_S for its "shown" answer. Background
+     * thread. A big one goes as a relay file (kept there 3 hours), so a laptop that is off now still gets it later.
+     */
+    static Result show(Context c, String json, String sid) {
+        byte[] k = key(c);
+        if (k == null || !paired(c)) return new Result(false, NO_KEY);
+        PcLink link = new PcLink(k);
+        long start = now() - 5;
+        try {
+            link.send(json);
+        } catch (IOException e) {
+            return new Result(false, "పంపలేకపోయాను: ఫోన్‌లో నెట్ ఉందా చూడండి. (" + PcLink.clean(e.getMessage(), 60) + ")");
+        }
+        JSONObject r = waitResult(c, link, start, sid, SHOW_WAIT_S);
+        if (!hasKey(c)) return new Result(false, "ల్యాప్‌టాప్ జత తీసేసింది. కొత్త QR తో మళ్లీ జత చేయండి.");
+        if (r == null) return new Result(false, "⏳ పంపాను, కానీ " + label(c) + " నుంచి జవాబు రాలేదు: లాప్‌టాప్ ఆఫ్‌లో / నిద్రలో ఉందేమో, "
+                + "Jarvis PC మూసి ఉందేమో, లేదా Jarvis PC పాతది (ఇది v1.0.5 నుంచే). ల్యాప్‌టాప్ 3 గంటల్లోపు ఆన్ అయితే అక్కడి 🗂️ షెల్ఫ్‌లో ఉంటుంది.");
+        String te = PcLink.clean(r.optString("te", ""), 400);
+        return new Result(r.optBoolean("ok"), te.isEmpty() ? (r.optBoolean("ok") ? "✅ ల్యాప్‌టాప్‌కి చేరింది." : "ల్యాప్‌టాప్ తీసుకోలేదు.") : te);
+    }
+
     static Result ask(Context c, String text) {
         String t = text == null ? "" : text.trim();
         if (t.isEmpty()) return new Result(false, "ల్యాప్‌టాప్‌కి ఏం చెప్పాలో చెప్పండి.", "empty", null);
@@ -295,10 +317,10 @@ final class Laptop {
                     if (!m.app.isEmpty()) e.putString("app", m.app);
                     if (!m.name.isEmpty()) e.putString("name", m.name);
                     break;
-                case "result": { // (for whoever waits for this cid)
+                case "result": case "shown": { // (for whoever waits for this cid; 🗂️ 3.2 "shown": for the 💻 tap waiting on this sid)
                     try {
                         JSONObject o = new JSONObject(m.json);
-                        String cid = o.optString("cid", "");
+                        String cid = o.optString(m.kind.equals("shown") ? "sid" : "cid", "");
                         if (cid.matches("^[0-9a-f]{16}$")) {
                             if (RESULTS.size() > 50) RESULTS.clear();
                             RESULTS.put(cid, o);

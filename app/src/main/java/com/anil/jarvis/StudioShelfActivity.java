@@ -31,7 +31,8 @@ import java.util.Locale;
 /**
  * 🗂️ One shelf for everything he made in the studios (Anil, 28 Nov: "I చేయి"): 3D models, apps, games, circuits and PCBs in
  * one list, newest first, with a search, a filter, what each cost to make, and one tap that opens it in its own studio. Reading
- * the saved files only: ₹0, nothing sent anywhere. Phone only.
+ * the saved files only: ₹0. 💻 (phase 3.2, only when the laptop is paired): his tap sends that one thing to the laptop, locked,
+ * to open big there (PcShow); nothing else ever leaves.
  */
 public class StudioShelfActivity extends Activity {
     static final String W3D = "3d", APP = "app", GAME = "game", LAB = "lab", PCB = "pcb";
@@ -49,8 +50,8 @@ public class StudioShelfActivity extends Activity {
     private final List<Item> all = new ArrayList<>();
     private String kind = "", words = "";
     private LinearLayout list, chips;
-    private TextView totals;
-    private boolean destroyed;
+    private TextView totals, sendLine;
+    private boolean destroyed, sending, laptop;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -79,6 +80,11 @@ public class StudioShelfActivity extends Activity {
         totals = Ui.text(this, "చదువుతున్నాను…", 13, Ui.CYAN);
         totals.setPadding(0, dp(10), 0, dp(8));
         root.addView(totals);
+        sendLine = Ui.text(this, "", 13, Ui.GOLD);   // (💻 3.2: what the laptop said)
+        sendLine.setPadding(0, 0, 0, dp(8));
+        sendLine.setVisibility(View.GONE);
+        root.addView(sendLine);
+        laptop = Laptop.paired(this);
 
         EditText search = new EditText(this);
         search.setHint("🔍 పేరుతో వెతకండి");
@@ -290,11 +296,35 @@ public class StudioShelfActivity extends Activity {
         r.addView(w, new LinearLayout.LayoutParams(0, -2, 1));
         TextView c = Ui.text(this, it.cost > 0 ? Workshop.money(it.cost) : "₹0", 13, it.cost > 0 ? Ui.GOLD : Ui.MUTED);
         r.addView(c);
+        if (laptop && PcShow.known(it.kind)) { // 💻 3.2: open it big on the paired laptop
+            TextView pc = Ui.text(this, "💻", 20, Ui.TEXT);
+            pc.setPadding(dp(12), dp(6), dp(2), dp(6));
+            pc.setContentDescription("ల్యాప్‌టాప్‌లో పెద్దగా తెరువు");
+            pc.setOnClickListener(v -> toLaptop(it));
+            r.addView(pc);
+        }
         r.setOnClickListener(v -> open(it));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = dp(8);
         r.setLayoutParams(lp);
         return r;
+    }
+
+    /** 💻 His tap: this one thing to the laptop (background), then what the laptop said. */
+    private void toLaptop(Item it) {
+        if (sending) { say("ఒకటి ఇంకా ల్యాప్‌టాప్‌కి వెళ్తోంది, కొంచెం ఆగండి Sir."); return; }
+        sending = true;
+        say("💻 \"" + it.title + "\" ల్యాప్‌టాప్‌కి పంపుతున్నాను… (అర నిమిషం వరకు)");
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            Laptop.Result r = PcShow.send(app, it.kind, it.key);
+            ui.post(() -> { sending = false; if (!destroyed) say((r.ok ? "" : "⚠️ ") + r.line); });
+        }, "jarvis-to-laptop").start();
+    }
+
+    private void say(String s) {
+        sendLine.setText(s);
+        sendLine.setVisibility(s == null || s.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private static String emoji(String kind) {
