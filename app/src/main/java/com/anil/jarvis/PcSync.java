@@ -79,6 +79,34 @@ public class PcSync extends JobService {
         if (on(c)) { try { push(c, false, null, null, false); } catch (Exception ignored) {} }
     }
 
+    /**
+     * "🔄 ఇప్పుడే sync" (background thread): the laptop's news first, then our changes (only if there are any — never
+     * an empty message: each one costs from the relay's 250 a day), then up to ~24 s for the laptop's "took it" so the
+     * card can say ✅ right away. (Before v1.0.278 every tap sent an empty batch, so the card always ended on ⏳.)
+     */
+    static String syncNow(Context c) {
+        if (!Laptop.paired(c)) return "ల్యాప్‌టాప్ జత లేదు.";
+        if (!on(c)) return "⏸ sync ఆఫ్‌లో ఉంది.";
+        Laptop.check(c);
+        boolean sent;
+        try { sent = push(c, false, null, null, false); } catch (Exception e) { return "⚠️ ఇప్పుడు పంపలేకపోయాను (ఇంటర్నెట్ చూడండి)."; }
+        if (PcSyncCore.seq(kv(c)) == 0) return "⚠️ ఇప్పుడు పంపలేకపోయాను (ఇంటర్నెట్ చూడండి).";
+        if (acked(c)) return sent ? "✅ ల్యాప్‌టాప్ తీసుకుంది." : "✅ అన్నీ ఇప్పటికే ల్యాప్‌టాప్‌లో ఉన్నాయి.";
+        for (int i = 0; i < 6; i++) {
+            try { Thread.sleep(4000); } catch (InterruptedException e) { break; }
+            Laptop.check(c);
+            if (acked(c)) return "✅ ల్యాప్‌టాప్ తీసుకుంది.";
+        }
+        return "⏳ పంపాను, ల్యాప్‌టాప్ ఇంకా జవాబివ్వలేదు — ఆఫ్‌లో / నిద్రలో ఉందేమో. ఆన్ అయ్యాక తీసుకుంటుంది.";
+    }
+
+    /** The laptop said it took the last batch sent from here. */
+    static boolean acked(Context c) {
+        PcSyncCore.Kv kv = kv(c);
+        int seq = PcSyncCore.seq(kv);
+        return seq > 0 && String.valueOf(seq).equals(kv.get("ack", ""));
+    }
+
     // ---------------------------------------------------------------- the lists and the laptop's changes
 
     static PcSyncCore.Data data(Context c) {

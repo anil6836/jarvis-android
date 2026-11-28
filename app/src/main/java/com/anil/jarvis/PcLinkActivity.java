@@ -147,13 +147,10 @@ public class PcLinkActivity extends Activity {
         });
         LinearLayout sr = row(syncCard);
         sr.addView(button("🔄 ఇప్పుడే sync", v -> {
-            say("🔄 లాప్‌టాప్‌తో పోల్చుతున్నాను…");
+            say("🔄 లాప్‌టాప్‌తో పోల్చుతున్నాను… (అర నిమిషం వరకు)");
             work.execute(() -> {
-                PcSync.checkNow(this);
-                boolean sent = false;
-                try { sent = PcSync.push(this, false, null, null, true); } catch (Exception ignored) {}
-                boolean s = sent;
-                main.post(() -> { say(s ? "🔄 పంపాను. లాప్‌టాప్ ఆన్‌లో ఉంటే కొన్ని సెకన్లలో తీసుకుంటుంది." : "⚠️ ఇప్పుడు పంపలేకపోయాను (ఇంటర్నెట్ చూడండి)."); refresh(); });
+                String r = PcSync.syncNow(this);
+                main.post(() -> { say(r); refresh(); });
             });
         }));
 
