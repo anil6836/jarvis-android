@@ -344,6 +344,11 @@ final class Laptop {
                     try { PcStudio.onPut(c, new JSONObject(m.json)); } catch (JSONException ignored) {}
                     break;
                 }
+                case "spend": { // (🎨 3.3C: studio AI jobs done on the laptop — counted in this phone's monthly limit)
+                    e.putLong("seen", now);
+                    try { PcMoney.onSpend(c, new JSONObject(m.json)); } catch (JSONException ignored) {}
+                    break;
+                }
                 case "bye":
                     s.edit().clear().commit();
                     PcSync.reset(c);
@@ -359,6 +364,7 @@ final class Laptop {
         if (s.contains("k")) s.edit().putString("ids", ids.toString()).commit();
         PcSync.afterTake(c); // (🔄 one answer for whatever the laptop asked / changed)
         PcStudio.afterTake(c); // (🗂️ 3.3A: one answer for the circuits / PCBs it sent)
+        PcMoney.afterTake(c); // (🎨 3.3C: one answer: this phone's month, its limit, the laptop jobs it counted)
         return found;
     }
 
