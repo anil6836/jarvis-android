@@ -10,7 +10,8 @@ import java.io.FileOutputStream;
 
 /**
  * 🗂️ Phase 3.3A (P4 PC Jarvis): circuits and PCBs made or changed on the laptop, saved on this phone (the logic is
- * PcPutCore). Read with the laptop's other messages (Laptop.take: when Jarvis opens, the half-hourly check, a 💻 tap);
+ * PcPutCore). 🎨 3.3C: 3D models and games made or changed by the laptop's studio AI too (their small pictures are drawn
+ * again when he opens them here). Read with the laptop's other messages (Laptop.take: when Jarvis opens, the half-hourly check, a 💻 tap);
  * everything read in one look is answered with ONE "put_ok" (the free relay allows 250 messages a day). The laptop
  * keeps sending until it gets the answer, and a put read twice is done once.
  */
@@ -20,12 +21,27 @@ final class PcStudio {
     static PcPutCore.Shelf shelf(Context c) {
         return new PcPutCore.Shelf() {
             File file(String kind, String key) {
-                return "lab".equals(kind) ? new File(CircuitLab.dir(c), key + ".json") : new File(Pcbs.dir(c), key + ".json");
+                File d = "lab".equals(kind) ? CircuitLab.dir(c) : "3d".equals(kind) ? Workshop.dir(c) : "game".equals(kind) ? GameStudio.dir(c) : Pcbs.dir(c);
+                return new File(d, key + ".json");
             }
             @Override public long version(String kind, String key) { File f = file(kind, key); return f.isFile() ? f.lastModified() : 0; }
-            @Override public JSONObject read(String kind, String key) { return "lab".equals(kind) ? Workshop.read(file(kind, key)) : Pcbs.load(c, key); }
+            @Override public JSONObject read(String kind, String key) { return "pcb".equals(kind) ? Pcbs.load(c, key) : Workshop.read(file(kind, key)); }
+            @Override public void copyHero(String fromKey, String toKey) {
+                try {
+                    File from = GameStudio.hero(c, Long.parseLong(fromKey));
+                    if (from.isFile()) java.nio.file.Files.copy(from.toPath(), GameStudio.hero(c, Long.parseLong(toKey)).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (Exception ignored) {}
+            }
             @Override public String write(String kind, String key, JSONObject entry, byte[] thumb) {
                 if ("pcb".equals(kind)) return Pcbs.save(c, entry) ? null : "PCB డిజైన్ సరిగ్గా లేదు (ఫోన్ తీసుకోలేదు).";
+                if ("3d".equals(kind) || "game".equals(kind)) {   // 🎨 3.3C (its small picture: drawn again when he opens it)
+                    boolean model = "3d".equals(kind);
+                    if (model) Workshop.save(c, entry); else GameStudio.save(c, entry);
+                    if (!file(kind, key).isFile()) return model ? "ఫోన్‌లో సేవ్ కాలేదు (వర్క్‌షాప్ కొత్త 30 బొమ్మలే ఉంచుతుంది)." : "ఫోన్‌లో సేవ్ కాలేదు (కొత్త 40 ఆటలే ఉంటాయి).";
+                    //noinspection ResultOfMethodCallIgnored
+                    (model ? Workshop.thumb(c, Long.parseLong(key)) : GameStudio.thumb(c, Long.parseLong(key))).delete();
+                    return null;
+                }
                 CircuitLab.save(c, entry);
                 if (!file(kind, key).isFile()) return "ఫోన్‌లో సేవ్ కాలేదు.";
                 long at = Long.parseLong(key);
