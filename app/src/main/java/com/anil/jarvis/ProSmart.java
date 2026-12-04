@@ -69,6 +69,8 @@ final class ProSmart {
         void redraw();
         /** (build 5) What the screen shows now, about w wide (null when not ready). */
         Bitmap frame(int w);
+        /** (build 8) The 🌌 ⏱️ 🎬 special shots' menu. */
+        void special();
     }
 
     static final int REQ_REF = 71;
@@ -210,6 +212,7 @@ final class ProSmart {
     void menu() {
         List<String> items = new ArrayList<>();
         List<Runnable> acts = new ArrayList<>();
+        items.add("📷 ప్రత్యేక షాట్లు: 🌌 లాంగ్ ఎక్స్‌పోజర్ · ⏱️ టైమ్-లాప్స్ · 🎬 ఈ వీడియో లాగా · 🏃 హైపర్‌లాప్స్"); acts.add(h::special);
         items.add("🧍 పోజులు (గీత + సలహాలు)"); acts.add(this::pickPose);
         items.add("🖼️ ఈ ఫోటో లాగా తీయి (గ్యాలరీ నుంచి)"); acts.add(this::pickRef);
         items.add("📁 నా రెఫరెన్స్‌లు"); acts.add(this::myRefs);

@@ -74,7 +74,7 @@ import java.util.concurrent.Executors;
  * Faces are only boxes (nobody named); the recording dot always shows; nothing leaves the phone.
  */
 public class ProCameraActivity extends Activity implements ProCam.Listener, SensorEventListener {
-    static final String EXTRA_VIDEO = "video", EXTRA_FRONT = "front", EXTRA_POWER = "power";
+    static final String EXTRA_VIDEO = "video", EXTRA_FRONT = "front", EXTRA_POWER = "power", EXTRA_RECIPE = "vrecipe", EXTRA_SPECIAL = "special";
     private static final int REQ = 71;
     private static final String K_SET = "procam_set", K_RECIPES = "procam_recipes", K_EXT = "procam_ext", K_VQ = "procam_vq",
             K_HDR = "procam_hdr", K_PALM = "procam_palm", K_SMILE = "procam_smile", K_WATCH = "procam_watch", K_MIC = "procam_mic",
@@ -82,6 +82,18 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
 
     /** The screen open now (for the watch's buttons). */
     static volatile ProCameraActivity current;
+
+    /** (build 8) The camera with the saved 🎬 video recipe ready. */
+    static void openRecipe(Context c) {
+        c.startActivity(new Intent(c, ProCameraActivity.class).putExtra(EXTRA_VIDEO, true).putExtra(EXTRA_RECIPE, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
+
+    /** (build 8) The camera with 🌌 long / ⏱️ lapse / 📱 remote ready. */
+    static void openSpecial(Context c, String what) {
+        c.startActivity(new Intent(c, ProCameraActivity.class).putExtra(EXTRA_SPECIAL, what)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
 
     static void open(Context c, boolean video, boolean front) {
         c.startActivity(new Intent(c, ProCameraActivity.class).putExtra(EXTRA_VIDEO, video).putExtra(EXTRA_FRONT, front)
@@ -107,6 +119,12 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
     private Marks marks;
     private TextView autoLine, tipView, warnView, recView, levelChip, zoomHint, shutter, busyView, savedView, jzView;
     private ProSmart smart; // 🪄 smart shooting (build 3)
+    private ProSpecial special; // 🌌 ⏱️ 🎬 (build 8)
+    private LanRemote remote;   // 📱 (build 8)
+    private volatile byte[] remotePic;
+    private TextView remoteChip;
+    private final ExecutorService remoteEnc = Executors.newSingleThreadExecutor();
+    private float gyroX, gyroY;
     private ImageView thumb;
     private LinearLayout zoomRow, extRow, manualRow, seekBox;
     private TextView photoTab, videoTab, micBtn;
@@ -147,6 +165,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
         smart = new ProSmart(host());
+        special = new ProSpecial(specialHost());
         build();
         cam = new ProCam(this, tex, this);
         cam.picker = smart::pickBurst; // (a burst keeps the eyes-open, sharp one)
@@ -174,10 +193,30 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         setIntent(i);
         boolean v = i.getBooleanExtra(EXTRA_VIDEO, false), f = i.getBooleanExtra(EXTRA_FRONT, false);
         if (cam.recording) return;
+        if (special != null && special.running()) return;
         if (f != cam.isFront()) { cam.switchFacing(); zoomButtons(); }
         cam.setMode(v ? ProCam.VIDEO : ProCam.PHOTO);
         tab(v);
         if (i.getBooleanExtra(EXTRA_POWER, false) && cam.open()) { i.removeExtra(EXTRA_POWER); power(); }
+        if (cam.open()) specialFromIntent();
+    }
+
+    /** (build 8) What the intent asked for: the 🎬 recipe / 🌌 / ⏱️ / 📱 (once, when the camera is open). */
+    private void specialFromIntent() {
+        Intent i = getIntent();
+        if (i.getBooleanExtra(EXTRA_RECIPE, false)) {
+            i.removeExtra(EXTRA_RECIPE);
+            List<ProExtras.Shot> r = ProSpecial.saved(p);
+            if (r == null || r.isEmpty()) say("వీడియో రెసిపీ ఇంకా లేదు: 🎞️ వీడియో పనులు → 🎬 లో ఒక వీడియో చూపించండి", true);
+            else special.recipe(r, ProSpecial.savedName(p));
+        }
+        String sp = i.getStringExtra(EXTRA_SPECIAL);
+        if (sp != null) {
+            i.removeExtra(EXTRA_SPECIAL);
+            if (sp.startsWith("long")) { if (cam.mode() != ProCam.PHOTO) { cam.setMode(ProCam.PHOTO); tab(false); } special.armLong(); }
+            else if (sp.startsWith("lapse") || sp.startsWith("time")) { if (cam.mode() != ProCam.PHOTO) { cam.setMode(ProCam.PHOTO); tab(false); } special.armLapse(); }
+            else if (sp.startsWith("remote")) { if (remote == null) toggleRemote(); }
+        }
     }
 
     private boolean needPerms() {
@@ -211,6 +250,8 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
     @Override protected void onPause() {
         super.onPause();
         resumed = false;
+        special.pause(); // (a time-lapse running is saved; long exposure / a recipe shot stopped)
+        stopRemote();
         if (cam.recording) cam.stopVideo();
         front0 = cam.isFront();
         video0 = cam.mode() == ProCam.VIDEO;
@@ -230,6 +271,9 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         if (current == this) current = null;
         if (ear != null) ear.shutdown();
         smart.close();
+        special.close();
+        stopRemote();
+        remoteEnc.shutdownNow();
         cam.release();
         eye.shutdownNow();
         try { faces.close(); } catch (Exception ignored) {}
@@ -334,6 +378,13 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         jl.topMargin = dp(6);
         under.addView(jzView, jl);
         under.addView(smart.bar());
+        under.addView(special.bar());
+        remoteChip = chip("", v -> remoteInfo());
+        remoteChip.setBackground(Ui.round(this, 0xCC0B3D2E, 0xCC6BE3A4, 999));
+        remoteChip.setVisibility(View.GONE);
+        LinearLayout.LayoutParams remL = new LinearLayout.LayoutParams(-2, -2);
+        remL.topMargin = dp(6);
+        under.addView(remoteChip, remL);
         root.addView(under, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         tipView = Ui.text(this, "", 16, Color.WHITE);
@@ -685,6 +736,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         refreshRows();
         shutterLook();
         if (getIntent().getBooleanExtra(EXTRA_POWER, false)) { getIntent().removeExtra(EXTRA_POWER); power(); }
+        specialFromIntent();
     }
 
     /** The preview fills the screen without stretching; the camera is told which part shows. */
@@ -919,6 +971,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
     // ================================================================ taking photos and videos
 
     private void press() {
+        if (special.press()) return; // 🌌 ⏱️ 🎬 (build 8)
         if (cam.mode() == ProCam.VIDEO) { toggleVideo(); return; }
         if (cam.busy() || countdown > 0) return;
         if (set.timer > 0) startCountdown(set.timer); else shootNow();
@@ -941,7 +994,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
 
     /** The shot: Jarvis's pick of Samsung's mode / our own merge / 🛟 / burst, by the level and the scene. */
     private void shootNow() {
-        if (cam.busy() || !cam.open()) return;
+        if (cam.busy() || !cam.open() || special.running() || cam.streaming()) return;
         ProCam.Shot s = new ProCam.Shot();
         int extPref = p.sp.getInt(K_EXT, -2);
         boolean manual = set.mode == ProShot.MODE_MANUAL;
@@ -1044,6 +1097,8 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         items.add((p.sp.getBoolean(K_PALM, false) ? "✅" : "⬜") + " ✋ అరచేయి చూపిస్తే 3 సెకన్ల టైమర్" + (HandCam.hasModel(this) ? "" : " (మోడల్ లేదు)")); acts.add(() -> { boolean on = !p.sp.getBoolean(K_PALM, false) && HandCam.hasModel(this); p.sp.edit().putBoolean(K_PALM, on).apply(); if (!on) closeGesture(); });
         items.add((p.sp.getBoolean(K_WATCH, false) ? "✅" : "⬜") + " ⌚ వాచ్ రిమోట్ (వాచ్‌లో చిన్న ప్రివ్యూ + బటన్)"); acts.add(() -> { boolean on = !p.sp.getBoolean(K_WATCH, false); p.sp.edit().putBoolean(K_WATCH, on).apply(); if (on) watchOpen(); else watchUntil = 0; });
         items.add("🎤 వీడియో మైక్: " + micName()); acts.add(this::pickMic);
+        items.add((remote != null ? "✅" : "⬜") + " 📱 వేరే ఫోన్ రిమోట్ (ఒకే Wi-Fi, లైవ్ బొమ్మ + బటన్లు)"); acts.add(this::toggleRemote);
+        items.add("📷 ప్రత్యేక షాట్లు: 🌌 లాంగ్ ఎక్స్‌పోజర్ · ⏱️ టైమ్-లాప్స్ · 🎬 రెసిపీ"); acts.add(() -> special.menu(p));
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("⋯ కెమెరా")
                 .setItems(items.toArray(new String[0]), (d, i) -> acts.get(i).run()).show();
     }
@@ -1156,6 +1211,8 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
             float m = (float) Math.toDegrees(Math.sqrt(x * x + y * y + z * z));
             shake = shake * 0.85f + m * 0.15f;
             pan = pan * 0.8f + (float) Math.toDegrees(Math.abs(y)) * 0.2f;
+            gyroX = gyroX * 0.8f + (float) Math.toDegrees(x) * 0.2f;
+            gyroY = gyroY * 0.8f + (float) Math.toDegrees(y) * 0.2f;
             long now = e.timestamp;
             float dt = lastGyro == 0 ? 0 : (now - lastGyro) / 1e9f;
             lastGyro = now;
@@ -1270,8 +1327,112 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
             @Override public float still() { return still; }
             @Override public void redraw() { marks.invalidate(); }
             @Override public Bitmap frame(int w) { return grab(w); }
+            @Override public void special() { ProCameraActivity.this.special.menu(p); }
         };
     }
+
+    /** What the 🌌 ⏱️ 🎬 shots may do with this screen (build 8). */
+    private ProSpecial.Host specialHost() {
+        return new ProSpecial.Host() {
+            @Override public Activity act() { return ProCameraActivity.this; }
+            @Override public ProCam cam() { return cam; }
+            @Override public String aspect() { return set.aspect; }
+            @Override public int deviceDeg() { return ProCameraActivity.this.deviceDeg(); }
+            @Override public float panRate() { boolean side = deviceDeg() == 90 || deviceDeg() == 270; return Math.abs(side ? gyroX : gyroY); }
+            @Override public float tiltRate() { boolean side = deviceDeg() == 90 || deviceDeg() == 270; return Math.abs(side ? gyroY : gyroX); }
+            @Override public float shake() { return shake; }
+            @Override public void toast(String s) { ProCameraActivity.this.toast(s); }
+            @Override public void say(String s) { ProCameraActivity.this.say(s, false); }
+            @Override public void beep() { if (beep != null) try { beep.startTone(ToneGenerator.TONE_PROP_BEEP, 120); } catch (Exception ignored) {} }
+            @Override public void count(int n) { marks.count = n; marks.invalidate(); }
+            @Override public void video(boolean on) { if (!cam.recording) { cam.setMode(on ? ProCam.VIDEO : ProCam.PHOTO); tab(on); } }
+            @Override public void record(boolean on) { if (on != cam.recording) toggleVideo(); }
+            @Override public boolean recording() { return cam.recording; }
+        };
+    }
+
+    // ================================================================ 📱 another phone as the remote (build 8, same Wi-Fi)
+
+    private void toggleRemote() {
+        if (remote != null) { stopRemote(); toast("📱 రిమోట్ ఆపాను"); return; }
+        final LanRemote r = new LanRemote(new LanRemote.Host() {
+            @Override public byte[] picture() { return remotePic; }
+            @Override public String act(String a) {
+                ui.post(() -> {
+                    if (!resumed) return;
+                    switch (a) {
+                        case "shot": press(); break;
+                        case "timer": if (cam.mode() == ProCam.PHOTO && countdown == 0 && !special.on()) startCountdown(3); break;
+                        case "rec": if (special.on()) break; if (cam.mode() != ProCam.VIDEO) { cam.setMode(ProCam.VIDEO); tab(true); ui.postDelayed(ProCameraActivity.this::toggleVideo, 900); } else toggleVideo(); break;
+                        case "zin": setZoom(cam.total() * 1.4f); break;
+                        case "zout": setZoom(cam.total() / 1.4f); break;
+                        default: break;
+                    }
+                });
+                return a.equals("shot") ? "📸 సరే" : a.equals("timer") ? "⏱️ 3 సెకన్లు" : a.equals("rec") ? (cam.recording ? "⏹️ ఆపుతున్నాను" : "🎬 వీడియో") : "🔍 జూమ్";
+            }
+        });
+        new Thread(() -> {
+            String addr = null;
+            try { addr = r.start(); } catch (Exception ignored) {}
+            final String fa = addr;
+            ui.post(() -> {
+                if (destroyed || !resumed) { r.stop(); return; }
+                if (fa == null) { r.stop(); say("📱 ఫోన్ Wi-Fi లో లేదు: రెండు ఫోన్లు ఒకే Wi-Fi లో (లేదా ఈ ఫోన్ హాట్‌స్పాట్‌లో) ఉండాలి", true); return; }
+                remote = r;
+                remoteChip.setText("📱 రిమోట్ ఆన్ · అడ్రస్ / ఆపు");
+                remoteChip.setVisibility(View.VISIBLE);
+                ui.post(remoteTick);
+                remoteInfo();
+            });
+        }, "jarvis-remote-start").start();
+    }
+
+    private void stopRemote() {
+        LanRemote r = remote;
+        remote = null;
+        remotePic = null;
+        ui.removeCallbacks(remoteTick);
+        if (r != null) new Thread(r::stop, "jarvis-remote-stop").start();
+        if (remoteChip != null) remoteChip.setVisibility(View.GONE);
+    }
+
+    private void remoteInfo() {
+        LanRemote r = remote;
+        if (r == null) return;
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        v.setPadding(dp(18), dp(10), dp(18), dp(4));
+        v.setGravity(Gravity.CENTER_HORIZONTAL);
+        Bitmap qr = QrPair.bitmap(r.address(), 560);
+        if (qr != null) { ImageView iv = new ImageView(this); iv.setImageBitmap(qr); v.addView(iv, new LinearLayout.LayoutParams(dp(220), dp(220))); }
+        TextView t = Ui.text(this, "రెండో ఫోన్ / టాబ్లెట్ కెమెరాతో ఈ QR స్కాన్ చేయండి, లేదా దాని బ్రౌజర్‌లో టైప్ చేయండి:\n\n" + r.address()
+                + "\n\nరెండూ ఒకే Wi-Fi లో (లేదా ఈ ఫోన్ హాట్‌స్పాట్‌లో) ఉండాలి. అక్కడ లైవ్ బొమ్మ + 📸 ⏱️ 🎬 ➖ ➕ బటన్లు.\n"
+                + "🔒 ఈ అడ్రస్‌లోని తాళం (k=…) ఈ స్క్రీన్‌లో మాత్రమే; కెమెరా మూసినా / ఆపినా రిమోట్ ఆగిపోతుంది.", 13.5f, Color.WHITE);
+        t.setPadding(0, dp(10), 0, 0);
+        t.setTextIsSelectable(true);
+        v.addView(t);
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("📱 వేరే ఫోన్ రిమోట్").setView(v)
+                .setPositiveButton("సరే", null).setNegativeButton("⏹️ రిమోట్ ఆపు", (d, w) -> { stopRemote(); toast("📱 రిమోట్ ఆపాను"); }).show();
+    }
+
+    private final Runnable remoteTick = new Runnable() {
+        @Override public void run() {
+            if (remote == null || !resumed) return;
+            ui.postDelayed(this, 180);
+            if (!cam.open() || tex.getWidth() == 0) return;
+            Bitmap b = grab(640);
+            if (b == null) return;
+            remoteEnc.execute(() -> {
+                try {
+                    java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(40_000);
+                    b.compress(Bitmap.CompressFormat.JPEG, 70, o);
+                    remotePic = o.toByteArray();
+                } catch (Exception ignored) {
+                } finally { b.recycle(); }
+            });
+        }
+    };
 
     private WorkshopVoice.Owner owner() {
         return new WorkshopVoice.Owner() {

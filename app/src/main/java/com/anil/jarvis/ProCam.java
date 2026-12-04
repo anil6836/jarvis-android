@@ -323,8 +323,8 @@ final class ProCam {
     }
 
     private void closeReaders() {
-        for (ImageReader r : new ImageReader[]{jpeg, raw, yuv}) try { if (r != null) r.close(); } catch (Exception ignored) {}
-        jpeg = raw = yuv = null;
+        for (ImageReader r : new ImageReader[]{jpeg, raw, yuv, stream}) try { if (r != null) r.close(); } catch (Exception ignored) {}
+        jpeg = raw = yuv = stream = null;
     }
 
     /** The picture's shape from his setting. */
@@ -370,7 +370,11 @@ final class ProCam {
             if (mode == PHOTO && ext >= 0 && Build.VERSION.SDK_INT >= 31 && power.caps.ext[ext] && !front) { extSession(d, pv, ext, my); return; }
             List<Surface> outs = new ArrayList<>();
             outs.add(pv);
-            if (mode == PHOTO && merge && yuvSize != null) {
+            if (mode == PHOTO && sink != null && streamSize != null) { // 🌌 ⏱️ (build 8): frames beside the preview, no stills
+                stream = ImageReader.newInstance(streamSize.getWidth(), streamSize.getHeight(), ImageFormat.YUV_420_888, 4);
+                stream.setOnImageAvailableListener(this::onStream, bg);
+                outs.add(stream.getSurface());
+            } else if (mode == PHOTO && merge && yuvSize != null) {
                 yuv = ImageReader.newInstance(yuvSize.getWidth(), yuvSize.getHeight(), ImageFormat.YUV_420_888, 5);
                 yuv.setOnImageAvailableListener(this::onYuv, bg);
                 outs.add(yuv.getSurface());
@@ -390,6 +394,7 @@ final class ProCam {
             req = d.createCaptureRequest(mode == VIDEO && rec != null ? CameraDevice.TEMPLATE_RECORD : CameraDevice.TEMPLATE_PREVIEW);
             req.addTarget(pv);
             if (mode == VIDEO && rec != null) req.addTarget(rec.getSurface());
+            if (stream != null) req.addTarget(stream.getSurface());
             controls(req, false);
             CameraCaptureSession.StateCallback cb = new CameraCaptureSession.StateCallback() {
                 @Override public void onConfigured(CameraCaptureSession s) {
@@ -547,6 +552,7 @@ final class ProCam {
         if (power.caps.ois) b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON);
         if (mode == VIDEO && power.caps.videoStab) b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON);
         b.set(CaptureRequest.FLASH_MODE, torch && !still ? CameraMetadata.FLASH_MODE_TORCH : CameraMetadata.FLASH_MODE_OFF);
+        if (!manualExp) b.set(CaptureRequest.CONTROL_AE_LOCK, aeLocked); // (🌌 build 8: the light held while frames are added)
         if (still) {
             b.set(CaptureRequest.JPEG_QUALITY, (byte) 95);
             b.set(CaptureRequest.JPEG_ORIENTATION, jpegDeg());
@@ -651,7 +657,7 @@ final class ProCam {
     // ================================================================ photos
 
     void shoot(Shot s) {
-        if (bg == null || shooting) return;
+        if (bg == null || shooting || sink != null) return;
         shooting = true;
         shot = s;
         bg.postDelayed(() -> { // (a shot that never came back must not lock the shutter)
@@ -956,6 +962,89 @@ final class ProCam {
     }
 
     private final List<byte[]> gotFrames = new ArrayList<>();
+
+    // ================================================================ 🌌 ⏱️ (build 8) a steady stream of frames beside the preview
+
+    /** Gets the camera's frames (NV21) while on. want() false = skip this one (still busy). Called on the camera's thread. */
+    interface FrameSink {
+        boolean want(long tsNs);
+        void frame(byte[] nv21, int w, int h, long tsNs);
+    }
+
+    private volatile FrameSink sink;
+    private Size streamSize;
+    private ImageReader stream;
+    /** The light held (AE lock) while frames are added. */
+    volatile boolean aeLocked;
+
+    boolean streaming() { return sink != null; }
+
+    /** Frames of at most maxPx pixels (shape aw:ah) beside the preview, photo mode only, until stopFrames(). */
+    void frames(long maxPx, int aw, int ah, FrameSink s) {
+        if (bg == null) return;
+        bg.post(() -> {
+            if (dev == null || recording || shooting || mode != PHOTO || ch == null) { main.post(() -> listener.onProblem("కెమెరా సిద్ధంగా లేదు, ఒక క్షణం ఆగి మళ్ళీ")); return; }
+            StreamConfigurationMap map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            Size z = map == null ? null : ProCaps.biggestOf(map.getOutputSizes(ImageFormat.YUV_420_888), aw, ah, maxPx);
+            if (z == null) { main.post(() -> listener.onProblem("ఈ కెమెరా ఫ్రేమ్‌లు ఇవ్వడం లేదు")); return; }
+            streamSize = z;
+            sink = s;
+            configure(ProShot.EXT_NONE, false);
+        });
+    }
+
+    /** Back to the normal camera (the light free again). */
+    void stopFrames() {
+        if (bg == null) return;
+        bg.post(() -> {
+            boolean was = sink != null;
+            sink = null;
+            aeLocked = false;
+            if (was && dev != null && !recording) configure(mode == PHOTO ? pinnedExt : ProShot.EXT_NONE, false);
+        });
+    }
+
+    /** Holds (or frees) the light the camera chose. */
+    void aeLock(boolean on) { aeLocked = on; apply(); }
+
+    private void onStream(ImageReader r) {
+        Image img;
+        try { img = r.acquireLatestImage(); } catch (Exception e) { return; }
+        if (img == null) return;
+        try {
+            FrameSink s = sink;
+            long ts = img.getTimestamp();
+            if (s != null && s.want(ts)) {
+                int w = img.getWidth() & ~1, h = img.getHeight() & ~1;
+                byte[] nv = nv21(img);
+                s.frame(nv, w, h, ts);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            img.close();
+        }
+    }
+
+    /** The turn a photo / video made now needs (how he holds the phone). */
+    int turnDeg() { return jpegDeg(); }
+
+    /** A picture made from frames (NV21) saved like a photo (DCIM/Jarvis, its turn, 1:1 cut when he chose it). */
+    void saveFrame(byte[] nv, int w, int h, String note, int deg) {
+        work.execute(() -> {
+            try {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream(w * h / 3);
+                new YuvImage(nv, ImageFormat.NV21, w, h, null).compressToJpeg(new Rect(0, 0, w, h), 95, bo);
+                byte[] jpg = bo.toByteArray();
+                if ("1:1".equals(set.aspect)) jpg = square(jpg);
+                save(jpg, note, deg);
+            } catch (Throwable t) {
+                tellProblem("ఫోటో సేవ్ కాలేదు");
+            }
+        });
+    }
+
+    /** (build 8) A video made outside the recorder (time-lapse) shown like one of ours. */
+    void tellSaved(Uri u, String note, Bitmap th) { main.post(() -> listener.onSaved(u, true, note, th)); }
 
     /** A YUV picture as NV21 bytes (brightness, then V/U pairs). */
     static byte[] nv21(Image img) {

@@ -1094,8 +1094,12 @@ final class Tools {
                         + "voice / palm / smile / timer / watch shutters. Use for 'ఫోటో కెమెరా తెరువు', 'మంచి ఫోటో తీయాలి', 'ప్రో కెమెరా', 'వీడియో తీయాలి', "
                         + "'సెల్ఫీ తీయి'. action: open (photo, default) | video | selfie | check (what this phone's camera allows). Once open, the camera "
                         + "hears 'ఫోటో తీయి', 'వీడియో మొదలు', 'ఆపు', 'జూమ్ 3' (up to 100× for photos: past the phone's 10× Jarvis zooms the middle), 'టైమర్', 'ఎందుకు?' itself, and its 🪄 smart shooting: "
-                        + "'పోజు', 'ఈ ఫోటో లాగా తీయి', 'డైరెక్టర్ మోడ్', 'ఫ్రెండ్ మోడ్', 'బైక్ షూట్', 'బంగారు వెలుగు', 'బెస్ట్ ఫోటోలు', 'వీడియో ఐడియా', 'షూట్ లిస్ట్'.",
-                schema(new String[][]{{"action", "string", "open | video | selfie | check"}}, "action")));
+                        + "'పోజు', 'ఈ ఫోటో లాగా తీయి', 'డైరెక్టర్ మోడ్', 'ఫ్రెండ్ మోడ్', 'బైక్ షూట్', 'బంగారు వెలుగు', 'బెస్ట్ ఫోటోలు', 'వీడియో ఐడియా', 'షూట్ లిస్ట్'. "
+                        + "Build 8 (free, on the phone): long = 🌌 long exposure (light trails / silky water, on a stand), lapse = ⏱️ time-lapse video, "
+                        + "remote = 📱 another phone on the same Wi-Fi as the remote (live picture + buttons), recipe = 🎬 film the saved video recipe shot by shot, "
+                        + "hyperlapse = 🏃 a walk / ride video made 4–16× faster and steadier, follow = 🎯 a 9:16 / 16:9 video that follows the main person, "
+                        + "like_video = 🎬 read a video's shots and camera moves ('ఈ వీడియో లాగా తీయి').",
+                schema(new String[][]{{"action", "string", "open | video | selfie | check | long | lapse | remote | recipe | hyperlapse | follow | like_video"}}, "action")));
         DEFS.add(new Def("photo_studio",
                 "🖼️ Jarvis ఫోటో స్టూడియో (phone only, free, no AI): edit photos (✨ one-touch fix, cut / turn / straighten / sizes, light-colour "
                         + "sliders, a little blur fix, grain cleaning, colour looks incl. black-and-white, Telugu words, stickers, frames, greeting cards for "
@@ -8488,6 +8492,15 @@ final class Tools {
         if (!Workshop.here(act())) return err("phone_only", "The pro camera is on his phone only. Say so in one line.");
         if (!unlocked()) return err("locked", "The phone is locked and Anil did not unlock it.");
         String action = a.optString("action", "open").trim().toLowerCase(Locale.ROOT);
+        if (action.startsWith("hyper") || action.startsWith("follow") || action.startsWith("like")) { // 🎞️ build 8
+            ProVideoActivity.open(act(), action.startsWith("hyper") ? "hyper" : action.startsWith("follow") ? "follow" : "like");
+            return ok().put("opened", "video tools").put("next", "One short Telugu line: ask him to pick the video there.").toString();
+        }
+        if (action.startsWith("long") || action.startsWith("lapse") || action.startsWith("time") || action.startsWith("remote")) {
+            ProCameraActivity.openSpecial(act(), action);
+            return ok().put("opened", "pro camera: " + action).put("next", "One short Telugu line (e.g. 'ఫోన్ కదలకుండా పెట్టి షట్టర్ నొక్కండి').").toString();
+        }
+        if (action.startsWith("recipe")) { ProCameraActivity.openRecipe(act()); return ok().put("opened", "pro camera: video recipe").toString(); }
         Intent i = new Intent(act(), ProCameraActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(ProCameraActivity.EXTRA_VIDEO, action.startsWith("video")).putExtra(ProCameraActivity.EXTRA_FRONT, action.startsWith("self"))
                 .putExtra(ProCameraActivity.EXTRA_POWER, action.startsWith("check"));
