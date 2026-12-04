@@ -1,0 +1,992 @@
+package com.anil.jarvis;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ContentUris;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.media.MediaMetadataRetriever;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.widget.VideoView;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 🎬 Jarvis వీడియో ఎడిటర్ (camera + studio build 9, 4 Dec 2026), on the phone, ₹0 (only the optional 🤖 title idea
+ * costs, on his tap, cost first): photos and clips (up to 60) joined with our themes' transitions and slow zoom /
+ * slide, Telugu title / captions / end card, the clips' sound and / or his song (lowered under clip sound), trim,
+ * fixes (auto light, colour look, ✋ steadying, 📐 level horizon, 🌬️ wind filter, ✂️ shaky parts out), ▶️ a quick
+ * preview, 💾 720p / 1080p MP4 to Movies/Jarvis, saved projects, 🗣️ his words, 🎞️ today's shots and a day's
+ * highlights picked for him. His originals are never changed.
+ */
+public class MovieActivity extends Activity {
+    static final String EXTRA_START = "start";
+    private static final int REQ_NEW = 71, REQ_MORE = 72, REQ_MUSIC = 73, REQ_PERM = 74;
+
+    static void open(Context c, String start) {
+        Intent i = new Intent(c, MovieActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if (start != null) i.putExtra(EXTRA_START, start);
+        c.startActivity(i);
+    }
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService work = Executors.newSingleThreadExecutor(), thumbs = Executors.newSingleThreadExecutor();
+    private Prefs p;
+    private LinearLayout box, busyBox;
+    private TextView busyView, micBtn;
+    private View stopView;
+    private volatile boolean stop;
+    private boolean destroyed, resumed;
+    private MovieSense.Project proj;
+    private final Map<String, Bitmap> thumbCache = new HashMap<>();
+    private Uri lastSaved;
+    private String lastLine = "";
+    private String pendingStart;
+    private int dayBack;
+    private WorkshopVoice ear;
+
+    private int dp(float v) { return Ui.dp(this, v); }
+
+    // ================================================================ life
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        p = new Prefs(this);
+        getWindow().setStatusBarColor(Ui.INK);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Ui.INK);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        root.addView(col, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(6), dp(8), dp(6), dp(6));
+        top.setBackgroundColor(Ui.DEEP);
+        TextView back = Ui.text(this, "‹", 22, Ui.TEXT);
+        back.setPadding(dp(10), 0, dp(12), 0);
+        back.setOnClickListener(v -> { if (proj != null) { proj = null; home(); } else finish(); });
+        top.addView(back);
+        top.addView(Ui.text(this, "🎬 వీడియో ఎడిటర్", 17, Ui.TEXT), new LinearLayout.LayoutParams(0, -2, 1));
+        micBtn = Ui.text(this, "🎙️", 20, Ui.TEXT);
+        micBtn.setPadding(dp(12), 0, dp(10), 0);
+        micBtn.setOnClickListener(v -> { if (ear != null) ear.tap(); });
+        top.addView(micBtn);
+        col.addView(top);
+        ScrollView sv = new ScrollView(this);
+        box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(14), dp(10), dp(14), dp(28));
+        sv.addView(box);
+        col.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        busyBox = new LinearLayout(this);
+        busyBox.setOrientation(LinearLayout.VERTICAL);
+        busyBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        busyBox.setBackground(Ui.round(this, 0xE6000000, 0x6674E4FF, 14));
+        busyBox.setPadding(dp(16), dp(10), dp(16), dp(10));
+        busyView = Ui.text(this, "", 15, Color.WHITE);
+        busyView.setGravity(Gravity.CENTER);
+        busyBox.addView(busyView);
+        stopView = chip("✋ ఆపు", false, v -> { stop = true; busyView.setText("ఆపుతున్నాను…"); });
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-2, -2);
+        sl.topMargin = dp(8);
+        busyBox.addView(stopView, sl);
+        busyBox.setVisibility(View.GONE);
+        root.addView(busyBox, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        setContentView(root);
+        ear = new WorkshopVoice(owner(), p);
+        start(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); start(i); }
+
+    private void start(Intent i) {
+        String s = i.getStringExtra(EXTRA_START);
+        i.removeExtra(EXTRA_START);
+        if ("today".equals(s)) todayShots();
+        else if ("highlights".equals(s)) highlightsAsk();
+        else if ("new".equals(s)) { home(); pick(REQ_NEW, MovieSense.MAX_ITEMS); }
+        else if (proj == null) home();
+    }
+
+    @Override protected void onResume() { super.onResume(); resumed = true; }
+
+    @Override protected void onPause() { resumed = false; if (ear != null) ear.away(); super.onPause(); }
+
+    @Override protected void onDestroy() {
+        destroyed = true;
+        stop = true;
+        if (ear != null) ear.shutdown();
+        work.shutdownNow();
+        thumbs.shutdownNow();
+        ui.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+
+    // ================================================================ little helpers
+
+    private void busy(String s, boolean canStop) {
+        busyView.setText(s == null ? "" : s);
+        stopView.setVisibility(canStop ? View.VISIBLE : View.GONE);
+        busyBox.setVisibility(s == null ? View.GONE : View.VISIBLE);
+    }
+
+    private void progress(String s) { ui.post(() -> { if (!destroyed && busyBox.getVisibility() == View.VISIBLE && !stop) busyView.setText(s); }); }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+    private void message(String s) {
+        if (destroyed) return;
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setMessage(s).setPositiveButton("సరే", null).show();
+    }
+
+    private TextView chip(String s, boolean on, View.OnClickListener l) {
+        TextView t = Ui.text(this, s, 13, on ? 0xFF05202A : Ui.TEXT);
+        t.setPadding(dp(11), dp(6), dp(11), dp(6));
+        t.setBackground(Ui.round(this, on ? Ui.CYAN : Ui.PANEL2, on ? 0 : Ui.LINE2, 999));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    private TextView gold(String s, View.OnClickListener l) {
+        TextView t = chip(s, false, l);
+        t.setTextSize(15);
+        t.setBackground(Ui.round(this, Ui.GOLD, 0, 999));
+        t.setTextColor(Ui.GOLD_INK);
+        return t;
+    }
+
+    private LinearLayout row(LinearLayout into) {
+        HorizontalScrollView h = new HorizontalScrollView(this);
+        h.setHorizontalScrollBarEnabled(false);
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(4), 0, dp(4));
+        h.addView(r);
+        into.addView(h, new LinearLayout.LayoutParams(-1, -2));
+        return r;
+    }
+
+    private LinearLayout row() { return row(box); }
+
+    private void add(LinearLayout r, View v) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.rightMargin = dp(6);
+        r.addView(v, lp);
+    }
+
+    private void note(String s) {
+        TextView t = Ui.text(this, s, 12.5f, Ui.MUTED);
+        t.setPadding(dp(2), dp(6), dp(2), dp(4));
+        box.addView(t);
+    }
+
+    private void head(String s) {
+        TextView t = Ui.text(this, s, 15, Ui.GOLD);
+        t.setPadding(dp(2), dp(14), dp(2), dp(4));
+        box.addView(t);
+    }
+
+    private TextView line(String s) {
+        TextView t = Ui.text(this, s, 13.5f, Ui.TEXT);
+        t.setPadding(dp(2), dp(2), dp(2), dp(2));
+        box.addView(t);
+        return t;
+    }
+
+    private void ask(String title, String now, java.util.function.Consumer<String> done) {
+        EditText e = new EditText(this);
+        e.setText(now);
+        e.setSelection(e.getText().length());
+        e.setTextColor(Ui.TEXT);
+        FrameLayout f = new FrameLayout(this);
+        f.setPadding(dp(20), dp(8), dp(20), 0);
+        f.addView(e);
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(title).setView(f)
+                .setPositiveButton("సరే", (d, w) -> done.accept(e.getText().toString().trim())).setNegativeButton("వద్దు", null).show();
+    }
+
+    private void pick(int req, int max) {
+        Intent i;
+        if (Build.VERSION.SDK_INT >= 33) {
+            i = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            if (max > 1) i.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, Math.min(max, MediaStore.getPickImagesMaxLimit()));
+        } else {
+            i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+                    .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"}).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, max > 1);
+        }
+        try { startActivityForResult(i, req); } catch (Exception e) { toast("ఫోటోలు ఎంచుకునే యాప్ తెరవలేకపోయాను"); }
+    }
+
+    // ================================================================ 📂 projects
+
+    private File dir() {
+        File d = new File(getFilesDir(), "movies");
+        //noinspection ResultOfMethodCallIgnored
+        d.mkdirs();
+        return d;
+    }
+
+    private void saveProject() {
+        if (proj == null) return;
+        if (proj.id.isEmpty()) proj.id = "m" + System.currentTimeMillis();
+        if (proj.created == 0) proj.created = System.currentTimeMillis();
+        File f = new File(dir(), proj.id + ".json"), tmp = new File(dir(), proj.id + ".json.part");
+        try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(MovieSense.pack(proj).toString().getBytes(StandardCharsets.UTF_8)); } catch (Exception e) { return; }
+        //noinspection ResultOfMethodCallIgnored
+        tmp.renameTo(f);
+    }
+
+    private List<MovieSense.Project> projects() {
+        List<MovieSense.Project> out = new ArrayList<>();
+        File[] fs = dir().listFiles((d, n) -> n.endsWith(".json"));
+        if (fs == null) return out;
+        java.util.Arrays.sort(fs, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        for (File f : fs) {
+            try { out.add(MovieSense.unpack(new JSONObject(new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)))); } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    private void home() {
+        proj = null;
+        box.removeAllViews();
+        note("ఫోటోలు + వీడియోలు కలిపి ఒక వీడియో: మెత్తని మార్పులు, ఫోటోల మీద నెమ్మదిగా జూమ్, తెలుగు టైటిల్ / క్యాప్షన్లు, మీ పాట, ట్రిమ్, వీడియో సరిచేయడం. "
+                + "అన్నీ ఫోన్‌లోనే, ఖర్చు లేదు. కొత్త వీడియో Movies/Jarvis లో; మీ అసలు ఫోటోలు / వీడియోలు మారవు.");
+        add(row(), gold("➕ కొత్త వీడియో: ఫోటోలు / వీడియోలు ఎంచుకోండి (60 వరకు)", v -> pick(REQ_NEW, MovieSense.MAX_ITEMS)));
+        LinearLayout r = row();
+        add(r, chip("🎞️ ఇవాళ్టి షాట్లు కలుపు (Jarvis కెమెరా)", false, v -> todayShots()));
+        add(r, chip("🌟 ఒక రోజు హైలైట్స్", false, v -> highlightsAsk()));
+        List<MovieSense.Project> ps = projects();
+        if (ps.isEmpty()) return;
+        head("📂 సేవ్ చేసిన ప్రాజెక్టులు");
+        for (MovieSense.Project q : ps) {
+            LinearLayout pr = row();
+            String name = q.title.isEmpty() ? "పేరు లేని వీడియో" : q.title;
+            TextView t = Ui.text(this, "🎬 " + name + "\n" + q.items.size() + " · " + MovieSense.clock(MovieSense.totalMs(q, MovieSense.theme(q.theme))) + " · "
+                    + new java.text.SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(q.created), 13.5f, Ui.TEXT);
+            t.setOnClickListener(v -> openProject(q));
+            add(pr, t);
+            add(pr, chip("✏️ తెరువు", false, v -> openProject(q)));
+            add(pr, chip("🗑️", false, v -> new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setMessage("\"" + name + "\" ప్రాజెక్ట్ తీసేయాలా? (చేసిన వీడియోలు, మీ ఫోటోలు అలాగే ఉంటాయి)")
+                    .setPositiveButton("తీసేయి", (d, w) -> { //noinspection ResultOfMethodCallIgnored
+                        new File(dir(), q.id + ".json").delete(); home(); }).setNegativeButton("వద్దు", null).show()));
+        }
+    }
+
+    private void openProject(MovieSense.Project q) {
+        proj = q;
+        lastSaved = null;
+        editor();
+    }
+
+    // ================================================================ adding photos / clips
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null) return;
+        List<Uri> us = new ArrayList<>();
+        ClipData cd = data.getClipData();
+        if (cd != null) for (int i = 0; i < cd.getItemCount(); i++) us.add(cd.getItemAt(i).getUri());
+        else if (data.getData() != null) us.add(data.getData());
+        if (us.isEmpty()) return;
+        for (Uri u : us) try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) {}
+        if (req == REQ_MUSIC) {
+            if (proj == null) return;
+            proj.music = us.get(0).toString();
+            proj.musicName = displayName(us.get(0));
+            saveProject();
+            editor();
+            return;
+        }
+        if (req == REQ_NEW) { proj = new MovieSense.Project(); proj.theme = "plain"; }
+        if (proj == null) return;
+        addItems(us);
+    }
+
+    private String displayName(Uri u) {
+        try (Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignored) {}
+        return "పాట";
+    }
+
+    private void addItems(List<Uri> us) {
+        busy("🎬 చూస్తున్నాను…", false);
+        final MovieSense.Project target = proj;
+        work.execute(() -> {
+            int skipped = 0;
+            List<MovieSense.Item> made = new ArrayList<>();
+            for (Uri u : us) {
+                if (target.items.size() + made.size() >= MovieSense.MAX_ITEMS) { skipped++; continue; }
+                MovieSense.Item it = item(u);
+                if (it == null) skipped++; else made.add(it);
+            }
+            final int sk = skipped;
+            ui.post(() -> {
+                busy(null, false);
+                if (proj != target) return;
+                proj.items.addAll(made);
+                if (proj.items.isEmpty()) { proj = null; message("ఈ ఫోటోలు / వీడియోలు తెరవలేకపోయాను"); home(); return; }
+                saveProject();
+                if (sk > 0) toast(sk + " తెరవలేకపోయాను / 60 దాటాయి");
+                editor();
+            });
+        });
+    }
+
+    /** A picked photo or clip with what the editor needs to know (null = unreadable). */
+    private MovieSense.Item item(Uri u) {
+        String type = null;
+        try { type = getContentResolver().getType(u); } catch (Exception ignored) {}
+        MovieSense.Item it = new MovieSense.Item();
+        it.uri = u.toString();
+        try {
+            if (type != null && type.startsWith("video/")) {
+                MediaMetadataRetriever r = new MediaMetadataRetriever();
+                try {
+                    r.setDataSource(this, u);
+                    long d = Long.parseLong(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+                    String rw = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH), rh = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT),
+                            rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+                    int w = Integer.parseInt(rw), h = Integer.parseInt(rh), ro = rot == null ? 0 : Integer.parseInt(rot);
+                    it.wide = (ro % 180 == 0) == (w >= h);
+                    it.kind = MovieSense.CLIP;
+                    it.durMs = d;
+                    it.inMs = 0;
+                    it.outMs = Math.min(d, 60_000);
+                } finally { try { r.release(); } catch (Exception ignored) {} }
+            } else {
+                int[] s = StudioRender.size(this, u);
+                it.kind = MovieSense.PHOTO;
+                it.wide = s[0] >= s[1];
+            }
+            it.takenAt = taken(u);
+            return it;
+        } catch (Exception e) { return null; }
+    }
+
+    private long taken(Uri u) {
+        try (InputStream in = getContentResolver().openInputStream(u)) {
+            if (in == null) return 0;
+            android.media.ExifInterface x = new android.media.ExifInterface(in);
+            int[] d = ExtrasSense.exifDate(x.getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL));
+            if (d == null) return 0;
+            Calendar c = Calendar.getInstance();
+            c.set(d[0], d[1], d[2], 12, 0, 0);
+            return c.getTimeInMillis();
+        } catch (Exception e) { return 0; }
+    }
+
+    // ================================================================ ✏️ the editor
+
+    private void editor() {
+        if (proj == null) { home(); return; }
+        box.removeAllViews();
+        MovieSense.Theme th = MovieSense.theme(proj.theme);
+        LinearLayout t1 = row();
+        add(t1, chip("✍️ టైటిల్: " + (proj.title.isEmpty() ? "(లేదు)" : proj.title), false, v -> ask("వీడియో టైటిల్ (మొదట్లో పెద్దగా)", proj.title, s -> { proj.title = s; changed(); })));
+        add(t1, chip("🔚 చివర: " + (proj.end.isEmpty() ? "(లేదు)" : proj.end), false, v -> ask("చివర మాట (ఉదా: ధన్యవాదాలు 🙏)", proj.end, s -> { proj.end = s; changed(); })));
+        add(t1, chip("🤖 AI టైటిల్ ఐడియా (ఖర్చుతో)", false, v -> aiTitle()));
+        head("🎨 థీమ్");
+        LinearLayout tr = row();
+        for (MovieSense.Theme t : MovieSense.THEMES) add(tr, chip(t.name, t.id.equals(proj.theme), v -> { proj.theme = t.id; changed(); }));
+        LinearLayout as = row();
+        for (String[] a : MovieSense.ASPECTS) add(as, chip(a[1], a[0].equals(proj.aspect), v -> { proj.aspect = a[0]; changed(); }));
+        head("🎞️ ఫోటోలు / క్లిప్‌లు (" + proj.items.size() + ") · ⏱️ " + MovieSense.clock(MovieSense.totalMs(proj, th)));
+        note("నొక్కితే: ట్రిమ్, సెకన్లు, క్యాప్షన్, కదలిక, 📐 నేరుగా, ✋ కుదుపు, ముందు / వెనక్కి, 🗑️.");
+        int side = (getResources().getDisplayMetrics().widthPixels - dp(28 + 24)) / 4;
+        GridLayout g = new GridLayout(this);
+        g.setColumnCount(4);
+        for (int i = 0; i < proj.items.size(); i++) {
+            final int k = i;
+            MovieSense.Item it = proj.items.get(i);
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setBackground(Ui.round(this, Ui.PANEL2, Ui.LINE, 10));
+            iv.setClipToOutline(true);
+            thumb(it, iv);
+            cell.addView(iv, new LinearLayout.LayoutParams(side, side));
+            String lab = (i + 1) + (it.kind == MovieSense.CLIP ? " 🎬 " : " 📷 ") + String.format(Locale.ROOT, "%.1f", MovieSense.itemMs(it, th) / 1000f)
+                    + (it.caption.isEmpty() ? "" : " ✍️") + (it.steady ? " ✋" : "") + (it.horizon != 0 ? " 📐" : "");
+            cell.addView(Ui.text(this, lab, 11, Ui.TEXT));
+            cell.setOnClickListener(v -> itemDialog(k));
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+            lp.setMargins(0, 0, dp(6), dp(8));
+            g.addView(cell, lp);
+        }
+        box.addView(g);
+        add(row(), chip("➕ ఇంకా ఫోటోలు / వీడియోలు", false, v -> pick(REQ_MORE, MovieSense.MAX_ITEMS - proj.items.size())));
+        head("🎵 శబ్దం");
+        LinearLayout m1 = row();
+        add(m1, chip(proj.music.isEmpty() ? "🎵 పాట / ఆడియో ఎంచుకో" : "🎵 " + proj.musicName, !proj.music.isEmpty(), v -> pickMusic()));
+        if (!proj.music.isEmpty()) {
+            add(m1, chip("✖️ పాట వద్దు", false, v -> { proj.music = ""; proj.musicName = ""; changed(); }));
+            float[] vols = {0.4f, 0.7f, 1f};
+            String[] vn = {"🔉 మెల్లగా", "🔊 మధ్యస్థం", "📢 పెద్దగా"};
+            for (int i = 0; i < 3; i++) { float vv = vols[i]; add(m1, chip(vn[i], Math.abs(proj.musicVol - vv) < 0.05f, v -> { proj.musicVol = vv; changed(); })); }
+        }
+        LinearLayout m2 = row();
+        add(m2, chip(proj.clipSound ? "🔊 క్లిప్‌ల శబ్దం: ఆన్" : "🔇 క్లిప్‌ల శబ్దం: ఆఫ్", proj.clipSound, v -> { proj.clipSound = !proj.clipSound; changed(); }));
+        add(m2, chip("🌬️ గాలి శబ్దం తగ్గించు", proj.wind, v -> { proj.wind = !proj.wind; changed(); }));
+        note("పాట మీ ఫోన్‌లో ఉన్నది మాత్రమే (మీరు ఎంచుకున్నది). క్లిప్‌లో మాటలు / శబ్దం ఉన్నప్పుడు పాట తనంతట తానే తగ్గుతుంది.");
+        head("💡 రంగు / వెలుగు");
+        LinearLayout c1 = row();
+        add(c1, chip("💡 వెలుగు ఆటో", proj.autoLight, v -> { proj.autoLight = !proj.autoLight; changed(); }));
+        for (int i = 0; i < MovieSense.LOOKS.length; i++) {
+            final int k = i;
+            add(c1, chip(i == 0 ? "🎨 థీమ్ లుక్" : MovieSense.LOOKS[i], proj.look == i, v -> { proj.look = k; changed(); }));
+        }
+        head("💾 తయారు చేయి");
+        LinearLayout q = row();
+        add(q, chip("1080p", proj.quality >= 1080, v -> { proj.quality = 1080; changed(); }));
+        add(q, chip("720p (చిన్న ఫైల్)", proj.quality < 1080, v -> { proj.quality = 720; changed(); }));
+        LinearLayout go = row();
+        add(go, chip("▶️ ముందుచూపు (చిన్నగా)", false, v -> make(true)));
+        add(go, gold("💾 వీడియో సేవ్", v -> make(false)));
+        note("🎙️ నొక్కి చెప్పొచ్చు: \"టైటిల్ మా ఇంటి పండుగ\", \"పాట తీసేయి\", \"మూడో క్లిప్ చిన్నది చేయి\", \"రీల్ లాగా\", \"థీమ్ పండుగ\", \"ముందుచూపు\", \"సేవ్\".");
+        if (lastSaved != null) {
+            head("✅ అయింది");
+            line(lastLine);
+            LinearLayout r = row();
+            add(r, chip("▶️ చూడు", false, v -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(lastSaved, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); }
+                catch (Exception e) { toast("వీడియో చూపే యాప్ లేదు"); }
+            }));
+            add(r, chip("📤 పంపు", false, v -> StudioRender.share(this, lastSaved, "video/mp4")));
+        }
+    }
+
+    private void changed() { saveProject(); lastSaved = null; editor(); }
+
+    private void pickMusic() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE);
+        try { startActivityForResult(i, REQ_MUSIC); } catch (Exception e) { toast("పాట ఎంచుకునే యాప్ తెరవలేకపోయాను"); }
+    }
+
+    private void thumb(MovieSense.Item it, ImageView iv) {
+        String key = it.uri + "@" + (it.kind == MovieSense.CLIP ? it.inMs : 0);
+        Bitmap c = thumbCache.get(key);
+        if (c != null) { iv.setImageBitmap(c); return; }
+        thumbs.execute(() -> {
+            Bitmap b = null;
+            try {
+                if (it.kind == MovieSense.CLIP) {
+                    MediaMetadataRetriever r = new MediaMetadataRetriever();
+                    try {
+                        r.setDataSource(this, Uri.parse(it.uri));
+                        Bitmap f = r.getFrameAtTime(it.inMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        if (f != null) { b = Bitmap.createScaledBitmap(f, 200, Math.max(1, 200 * f.getHeight() / Math.max(1, f.getWidth())), true); if (b != f) f.recycle(); }
+                    } finally { try { r.release(); } catch (Exception ignored) {} }
+                } else b = StudioRender.decode(this, Uri.parse(it.uri), 60_000L);
+            } catch (Throwable ignored) {}
+            final Bitmap fb = b;
+            ui.post(() -> { if (fb != null && !destroyed) { thumbCache.put(key, fb); iv.setImageBitmap(fb); } });
+        });
+    }
+
+    // ---- one item
+
+    private void itemDialog(int k) {
+        if (proj == null || k >= proj.items.size()) return;
+        MovieSense.Item it = proj.items.get(k);
+        MovieSense.Theme th = MovieSense.theme(proj.theme);
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        v.setPadding(dp(18), dp(10), dp(18), dp(4));
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        thumb(it, iv);
+        v.addView(iv, new LinearLayout.LayoutParams(-1, dp(140)));
+        AlertDialog[] dlg = new AlertDialog[1];
+        Runnable again = () -> { if (dlg[0] != null) dlg[0].dismiss(); changed(); itemDialog(k); };
+        LinearLayout r0 = row(v);
+        if (k > 0) add(r0, chip("⬅️ ముందుకి", false, x -> { MovieSense.Item a = proj.items.remove(k); proj.items.add(k - 1, a); if (dlg[0] != null) dlg[0].dismiss(); changed(); }));
+        if (k < proj.items.size() - 1) add(r0, chip("➡️ వెనక్కి", false, x -> { MovieSense.Item a = proj.items.remove(k); proj.items.add(k + 1, a); if (dlg[0] != null) dlg[0].dismiss(); changed(); }));
+        add(r0, chip("✍️ క్యాప్షన్" + (it.caption.isEmpty() ? "" : ": " + it.caption), !it.caption.isEmpty(), x -> ask("ఈ ఫోటో / క్లిప్ మీద మాట (కింద)", it.caption, s -> { it.caption = s; again.run(); })));
+        if (it.kind == MovieSense.PHOTO) {
+            v.addView(Ui.text(this, "⏱️ ఎన్ని సెకన్లు", 13.5f, Ui.GOLD));
+            LinearLayout r1 = row(v);
+            add(r1, chip("థీమ్ (" + th.photoSec + ")", it.photoSec <= 0, x -> { it.photoSec = 0; again.run(); }));
+            for (float s : new float[]{1.5f, 2, 3, 4, 5, 6}) add(r1, chip(s + " సె", it.photoSec == s, x -> { it.photoSec = s; again.run(); }));
+            v.addView(Ui.text(this, "🎥 కదలిక", 13.5f, Ui.GOLD));
+            LinearLayout r2 = row(v);
+            for (int m = 0; m < MovieSense.MOTIONS.length; m++) { final int mm = m; add(r2, chip(MovieSense.MOTIONS[m], it.motion == m, x -> { it.motion = mm; again.run(); })); }
+        } else {
+            v.addView(Ui.text(this, "✂️ ట్రిమ్: " + MovieSense.clock(it.inMs) + " నుంచి " + MovieSense.clock(it.outMs) + " వరకు (మొత్తం " + MovieSense.clock(it.durMs) + ")", 13.5f, Ui.GOLD));
+            SeekBar a = new SeekBar(this), b = new SeekBar(this);
+            int max = (int) Math.max(1, it.durMs / 100);
+            a.setMax(max);
+            b.setMax(max);
+            a.setProgress((int) (it.inMs / 100));
+            b.setProgress((int) (it.outMs / 100));
+            TextView tl = Ui.text(this, "", 12.5f, Ui.MUTED);
+            Runnable show = () -> tl.setText("మొదలు " + MovieSense.clock(a.getProgress() * 100L) + " · ముగింపు " + MovieSense.clock(b.getProgress() * 100L) + " · " + String.format(Locale.ROOT, "%.1f", (b.getProgress() - a.getProgress()) / 10f) + " సె");
+            SeekBar.OnSeekBarChangeListener l = new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar s, int val, boolean user) {
+                    if (s == a && a.getProgress() > b.getProgress() - 5) a.setProgress(Math.max(0, b.getProgress() - 5));
+                    if (s == b && b.getProgress() < a.getProgress() + 5) b.setProgress(Math.min(max, a.getProgress() + 5));
+                    show.run();
+                }
+                @Override public void onStartTrackingTouch(SeekBar s) {}
+                @Override public void onStopTrackingTouch(SeekBar s) { it.inMs = a.getProgress() * 100L; it.outMs = b.getProgress() * 100L; saveProject(); }
+            };
+            a.setOnSeekBarChangeListener(l);
+            b.setOnSeekBarChangeListener(l);
+            show.run();
+            v.addView(a);
+            v.addView(b);
+            v.addView(tl);
+            LinearLayout r3 = row(v);
+            add(r3, chip("✋ కుదుపు తగ్గించు", it.steady, x -> { it.steady = !it.steady; again.run(); }));
+            add(r3, chip("✂️ కదిలిపోయిన భాగాలు తీసేయి", false, x -> { if (dlg[0] != null) dlg[0].dismiss(); shakyCut(k); }));
+        }
+        v.addView(Ui.text(this, "📐 నేరుగా (హొరైజన్): " + String.format(Locale.ROOT, "%+.1f°", it.horizon), 13.5f, Ui.GOLD));
+        LinearLayout r4 = row(v);
+        add(r4, chip("↺ 1°", false, x -> { it.horizon = Math.min(12, it.horizon + 1); again.run(); })); // (the picture is turned by −horizon)
+        add(r4, chip("↻ 1°", false, x -> { it.horizon = Math.max(-12, it.horizon - 1); again.run(); }));
+        add(r4, chip("🤖 ఆటో", false, x -> { if (dlg[0] != null) dlg[0].dismiss(); autoLevel(k); }));
+        if (it.horizon != 0) add(r4, chip("0°", false, x -> { it.horizon = 0; again.run(); }));
+        dlg[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setView(v).setPositiveButton("సరే", (d, w) -> editor())
+                .setNeutralButton("🗑️ తీసేయి", (d, w) -> { proj.items.remove(k); if (proj.items.isEmpty()) { saveProject(); home(); } else changed(); }).show();
+    }
+
+    /** 📐 the tilt read from the picture (a clip's middle frame). */
+    private void autoLevel(int k) {
+        MovieSense.Item it = proj.items.get(k);
+        busy("📐 చూస్తున్నాను…", false);
+        work.execute(() -> {
+            float a = Float.NaN;
+            try {
+                Bitmap b;
+                if (it.kind == MovieSense.CLIP) {
+                    MediaMetadataRetriever r = new MediaMetadataRetriever();
+                    try { r.setDataSource(this, Uri.parse(it.uri)); b = r.getFrameAtTime((it.inMs + it.outMs) / 2 * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC); }
+                    finally { try { r.release(); } catch (Exception ignored) {} }
+                } else b = StudioRender.decode(this, Uri.parse(it.uri), 120_000L);
+                if (b != null) {
+                    int w = 160, h = Math.max(16, Math.round(160f * b.getHeight() / b.getWidth()));
+                    Bitmap s = Bitmap.createScaledBitmap(b, w, h, true);
+                    int[] px = new int[w * h];
+                    s.getPixels(px, 0, w, 0, 0, w, h);
+                    float[] g = new float[w * h];
+                    for (int i = 0; i < px.length; i++) { int c = px[i]; g[i] = ((c >> 16 & 255) * 77 + (c >> 8 & 255) * 150 + (c & 255) * 29) / 256f; }
+                    a = MovieSense.horizon(g, w, h);
+                }
+            } catch (Throwable ignored) {}
+            final float fa = a;
+            ui.post(() -> {
+                busy(null, false);
+                if (Float.isNaN(fa)) { message("📐 ఈ బొమ్మలో స్పష్టమైన అడ్డ గీత (సముద్రం, నేల, గోడ) కనిపించలేదు: ↺ / ↻ తో మీరే సరిచేయండి."); itemDialog(k); return; }
+                it.horizon = Math.round(fa * 2) / 2f;
+                toast(Math.abs(fa) < 0.5f ? "📐 ఇప్పటికే నేరుగా ఉంది" : String.format(Locale.ROOT, "📐 %.1f° నేరుగా చేస్తాను", fa));
+                changed();
+                itemDialog(k);
+            });
+        });
+    }
+
+    /** ✂️ the shaky stretches found → the clip split into its good parts (he confirms). */
+    private void shakyCut(int k) {
+        MovieSense.Item it = proj.items.get(k);
+        stop = false;
+        busy("✂️ కుదుపు చూస్తున్నాను…", true);
+        work.execute(() -> {
+            String err = null;
+            List<long[]> keep = null;
+            try {
+                Object[] m = ClipReader.moves(this, Uri.parse(it.uri), it.inMs * 1000, it.outMs * 1000, () -> stop);
+                float[] dx = (float[]) m[1], dy = (float[]) m[2];
+                float fps = (float) m[5];
+                List<long[]> bad = MovieSense.shaky(MovieSense.jitter(dx, dy, Math.max(3, Math.round(fps / 3))), fps, 2.2f, 400);
+                keep = MovieSense.keep(it.inMs, it.outMs, bad, 1200);
+                if (bad.isEmpty()) err = "✅ ఈ క్లిప్‌లో పెద్ద కుదుపులు కనిపించలేదు.";
+            } catch (Throwable e) { err = stop ? "✋ ఆపారు" : "ఈ క్లిప్ చదవలేకపోయాను"; }
+            final String fe = err;
+            final List<long[]> fk = keep;
+            ui.post(() -> {
+                busy(null, false);
+                if (fe != null) { message(fe); return; }
+                if (fk == null || fk.isEmpty()) { message("క్లిప్ మొత్తం కదిలిపోయింది: ఉంచడానికి మంచి భాగం లేదు."); return; }
+                StringBuilder b = new StringBuilder("ఈ మంచి భాగాలు ఉంచి, కదిలిపోయినవి తీసేయనా?\n");
+                for (long[] x : fk) b.append("\n✅ ").append(MovieSense.clock(x[0])).append(" – ").append(MovieSense.clock(x[1]));
+                new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setMessage(b.toString())
+                        .setPositiveButton("✂️ అలాగే చేయి", (d, w) -> {
+                            int at = proj.items.indexOf(it);
+                            if (at < 0) return;
+                            proj.items.remove(at);
+                            for (int j = 0; j < fk.size(); j++) {
+                                MovieSense.Item c = new MovieSense.Item();
+                                c.kind = MovieSense.CLIP; c.uri = it.uri; c.durMs = it.durMs; c.inMs = fk.get(j)[0]; c.outMs = fk.get(j)[1];
+                                c.caption = j == 0 ? it.caption : ""; c.horizon = it.horizon; c.steady = it.steady; c.takenAt = it.takenAt; c.wide = it.wide;
+                                proj.items.add(at + j, c);
+                            }
+                            changed();
+                        }).setNegativeButton("వద్దు", null).show();
+            });
+        });
+    }
+
+    // ================================================================ ▶️ preview / 💾 save
+
+    private void make(boolean preview) {
+        if (proj == null || proj.items.isEmpty()) return;
+        saveProject();
+        stop = false;
+        busy(preview ? "▶️ ముందుచూపు తయారు చేస్తున్నాను…" : "🎬 వీడియో తయారు చేస్తున్నాను…", true);
+        final MovieSense.Project q = MovieSense.unpack(MovieSense.pack(proj)); // (a copy: he may keep editing)
+        work.execute(() -> {
+            String err = null;
+            MovieMaker.Result r = null;
+            try {
+                r = MovieMaker.make(this, q, preview, new MovieMaker.Progress() {
+                    @Override public void at(String text) { progress(text); }
+                    @Override public boolean stop() { return stop; }
+                });
+            } catch (InterruptedException e) {
+                err = "✋ ఆపారు";
+            } catch (Throwable e) {
+                err = e instanceof IllegalStateException && e.getMessage() != null ? e.getMessage() : e instanceof OutOfMemoryError ? "ఫోన్ మెమరీ సరిపోలేదు: తక్కువ ఫోటోలు / 720p తో ప్రయత్నించండి" : "వీడియో తయారు కాలేదు: స్క్రీన్‌షాట్ పంపండి";
+            }
+            final String fe = err;
+            final MovieMaker.Result fr = r;
+            ui.post(() -> {
+                busy(null, false);
+                if (fe != null) { message(fe); return; }
+                if (destroyed) return;
+                if (preview) { play(fr.file); return; }
+                lastSaved = fr.uri;
+                lastLine = "🎬 " + MovieSense.clock(fr.ms) + " · " + fr.w + "×" + fr.h + " · Movies/Jarvis";
+                toast("✅ వీడియో సేవ్ అయింది: Movies/Jarvis");
+                editor();
+            });
+        });
+    }
+
+    private void play(File f) {
+        if (f == null || !f.isFile()) return;
+        VideoView vv = new VideoView(this);
+        FrameLayout fl = new FrameLayout(this);
+        fl.setPadding(dp(8), dp(8), dp(8), dp(8));
+        fl.addView(vv, new FrameLayout.LayoutParams(-1, dp(360), Gravity.CENTER));
+        vv.setVideoPath(f.getAbsolutePath());
+        vv.setOnPreparedListener(mp -> vv.start());
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("▶️ ముందుచూపు (చిన్నగా)").setView(fl)
+                .setPositiveButton("✕", (d, w) -> vv.stopPlayback()).setNeutralButton("🔁 మళ్ళీ", null).setOnDismissListener(d -> vv.stopPlayback()).show()
+                .getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(x -> { vv.seekTo(0); vv.start(); });
+    }
+
+    // ================================================================ 🎞️ today's shots / 🌟 a day's highlights
+
+    private boolean mediaAllowed() {
+        if (Build.VERSION.SDK_INT >= 33) return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void askMedia(String then) {
+        pendingStart = then;
+        requestPermissions(Build.VERSION.SDK_INT >= 33 ? new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}
+                : new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_PERM);
+    }
+
+    @Override public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req != REQ_PERM) return;
+        String then = pendingStart;
+        pendingStart = null;
+        if (!mediaAllowed()) { message("గ్యాలరీ అనుమతి లేకుండా రోజు ఫోటోలు వెతకలేను: ➕ కొత్త వీడియో తో మీరే ఎంచుకోవచ్చు."); return; }
+        if ("today".equals(then)) todayShots(); else if ("day".equals(then)) highlights(dayBack);
+    }
+
+    private static long dayStart(int back) {
+        Calendar c = Calendar.getInstance();
+        c.add(Calendar.DAY_OF_YEAR, -back);
+        c.set(Calendar.HOUR_OF_DAY, 0);
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        return c.getTimeInMillis();
+    }
+
+    /** Today's videos from the Jarvis cameras (DCIM/Jarvis), in the order taken: one project. */
+    private void todayShots() {
+        busy("🎞️ ఇవాళ్టి వీడియోలు వెతుకుతున్నాను…", false);
+        work.execute(() -> {
+            List<Uri> us = new ArrayList<>();
+            long from = dayStart(0) / 1000;
+            try (Cursor c = getContentResolver().query(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                    new String[]{MediaStore.MediaColumns._ID}, MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ? AND " + MediaStore.MediaColumns.DATE_ADDED + " >= ?",
+                    new String[]{"DCIM/Jarvis%", String.valueOf(from)}, MediaStore.MediaColumns.DATE_ADDED + " ASC")) {
+                if (c != null) while (c.moveToNext() && us.size() < MovieSense.MAX_ITEMS)
+                    us.add(ContentUris.withAppendedId(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), c.getLong(0)));
+            } catch (Exception ignored) {}
+            ui.post(() -> {
+                busy(null, false);
+                if (us.isEmpty()) {
+                    if (!mediaAllowed()) { askMedia("today"); return; }
+                    message("ఇవాళ Jarvis కెమెరాతో తీసిన వీడియోలు లేవు (DCIM/Jarvis). ➕ కొత్త వీడియో తో మీరే ఎంచుకోవచ్చు.");
+                    return;
+                }
+                proj = new MovieSense.Project();
+                proj.theme = "travel";
+                proj.title = "ఇవాళ్టి షాట్లు";
+                addItems(us);
+            });
+        });
+    }
+
+    private void highlightsAsk() {
+        String[] days = {"ఇవాళ", "నిన్న", "మొన్న"};
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("🌟 ఏ రోజు హైలైట్స్?")
+                .setItems(days, (d, i) -> { dayBack = i; if (!mediaAllowed()) askMedia("day"); else highlights(i); }).show();
+    }
+
+    /** A day's photos and videos: the best photos (sharp, light, eyes open, smiles — nobody named) and clips, not two of the same moment. */
+    private void highlights(int back) {
+        stop = false;
+        busy("🌟 ఆ రోజు ఫోటోలు చూస్తున్నాను…", true);
+        work.execute(() -> {
+            long from = dayStart(back), to = from + 24 * 3600_000L;
+            List<Uri> us = new ArrayList<>();
+            List<MovieSense.Cand> cands = new ArrayList<>();
+            List<Boolean> isClip = new ArrayList<>();
+            List<Long> durs = new ArrayList<>();
+            String sel = MediaStore.MediaColumns.DATE_TAKEN + " >= ? AND " + MediaStore.MediaColumns.DATE_TAKEN + " < ? AND " + MediaStore.MediaColumns.RELATIVE_PATH + " NOT LIKE ?";
+            String[] args = {String.valueOf(from), String.valueOf(to), "%Screenshots%"};
+            for (int pass = 0; pass < 2; pass++) {
+                boolean clip = pass == 1;
+                Uri base = clip ? MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) : MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
+                String[] cols = clip ? new String[]{MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DURATION}
+                        : new String[]{MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_TAKEN};
+                try (Cursor c = getContentResolver().query(base, cols, sel, args, MediaStore.MediaColumns.DATE_TAKEN + " ASC")) {
+                    if (c != null) while (c.moveToNext() && us.size() < 160) {
+                        us.add(ContentUris.withAppendedId(base, c.getLong(0)));
+                        isClip.add(clip);
+                        durs.add(clip ? c.getLong(2) : 0L);
+                        cands.add(new MovieSense.Cand(us.size() - 1, clip, c.getLong(1), 0));
+                    }
+                } catch (Exception ignored) {}
+            }
+            // scores: photos by sharpness / light / eyes / smiles; clips a steady middle score (+ a little for length)
+            for (int i = 0; i < us.size() && !stop; i++) {
+                MovieSense.Cand c0 = cands.get(i);
+                int score;
+                if (c0.clip) score = 62 + (int) Math.min(10, durs.get(i) / 3000);
+                else {
+                    try {
+                        Bitmap b = StudioRender.decode(this, us.get(i), 160_000L);
+                        int w = b.getWidth(), h = b.getHeight();
+                        int[] px = new int[w * h];
+                        b.getPixels(px, 0, w, 0, 0, w, h);
+                        ShotSense.Shot s = ShotSense.shot(px, w, h, c0.at);
+                        float[] e = StudioSee.eyes(b);
+                        s.faces = Math.round(e[0]);
+                        s.eyes = e[1];
+                        s.smile = e[2];
+                        ShotSense.score(s);
+                        score = s.score;
+                        b.recycle();
+                    } catch (Throwable t) { score = -1; }
+                }
+                cands.set(i, new MovieSense.Cand(i, c0.clip, c0.at, score));
+                if (i % 5 == 0) progress("🌟 చూస్తున్నాను " + (i + 1) + " / " + us.size());
+            }
+            List<MovieSense.Cand> good = new ArrayList<>();
+            for (MovieSense.Cand c : cands) if (c.score >= 0) good.add(c);
+            List<Integer> pickI = MovieSense.highlights(good, 15, 6, 20_000);
+            final List<Uri> chosen = new ArrayList<>();
+            final List<Long> chosenDur = new ArrayList<>();
+            for (int i : pickI) { chosen.add(us.get(i)); chosenDur.add(isClip.get(i) ? durs.get(i) : -1L); }
+            final boolean stopped = stop;
+            ui.post(() -> {
+                busy(null, false);
+                if (stopped) return;
+                if (chosen.isEmpty()) { message("ఆ రోజు ఫోటోలు / వీడియోలు దొరకలేదు."); return; }
+                Calendar c = Calendar.getInstance();
+                c.setTimeInMillis(from);
+                proj = new MovieSense.Project();
+                proj.theme = "memories";
+                proj.title = c.get(Calendar.DAY_OF_MONTH) + " " + ExtrasSense.MONTHS[c.get(Calendar.MONTH)] + " హైలైట్స్";
+                addHighlightItems(chosen, chosenDur);
+            });
+        });
+    }
+
+    /** Highlights: photos as they are; clips cut to 4 s around their middle. */
+    private void addHighlightItems(List<Uri> us, List<Long> durs) {
+        busy("🎬 చూస్తున్నాను…", false);
+        final MovieSense.Project target = proj;
+        work.execute(() -> {
+            List<MovieSense.Item> made = new ArrayList<>();
+            for (int i = 0; i < us.size(); i++) {
+                MovieSense.Item it = item(us.get(i));
+                if (it == null) continue;
+                if (it.kind == MovieSense.CLIP && it.durMs > 5000) { it.inMs = Math.max(0, it.durMs / 2 - 2000); it.outMs = Math.min(it.durMs, it.inMs + 4000); }
+                made.add(it);
+            }
+            ui.post(() -> {
+                busy(null, false);
+                if (proj != target) return;
+                proj.items.addAll(made);
+                if (proj.items.isEmpty()) { proj = null; message("తెరవలేకపోయాను"); home(); return; }
+                saveProject();
+                toast("🌟 " + made.size() + " బెస్ట్ ఎంచుకున్నాను: మార్చుకుని 💾 సేవ్ చేయండి");
+                editor();
+            });
+        });
+    }
+
+    // ================================================================ 🤖 a title idea (his brain; cost first)
+
+    private void aiTitle() {
+        if (proj == null) return;
+        String over = Workshop.overLimit(this, p);
+        if (over != null) { message(over); return; }
+        double est = PhotoAi.estimate(this, p, "", PhotoAiJobs.job("score"), 0, 0, 1);
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("🤖 AI టైటిల్ ఐడియాలు?")
+                .setMessage("మొదటి 4 ఫోటోలు (చిన్నగా, ఒకే బొమ్మగా) మీ Jarvis మెదడు (" + p.model() + ") కి వెళ్తాయి; 5 తెలుగు టైటిల్స్ చెబుతుంది.\nఖర్చు: సుమారు "
+                        + PhotoAiJobs.rupees(est) + "\n" + Workshop.spendLine(this, p) + "\n\nఎవరినీ గుర్తించమని అడగను; Jarvis ఎక్కడా దాచదు.")
+                .setPositiveButton("▶️ అడుగు", (d, w) -> {
+                    busy("🤖 ఆలోచిస్తోంది…", false);
+                    final List<MovieSense.Item> items = new ArrayList<>(proj.items);
+                    work.execute(() -> {
+                        String said = null, err = null;
+                        try {
+                            Bitmap col = Bitmap.createBitmap(640, 640, Bitmap.Config.ARGB_8888);
+                            Canvas cv = new Canvas(col);
+                            cv.drawColor(Color.BLACK);
+                            int n = 0;
+                            for (MovieSense.Item it : items) {
+                                if (n >= 4) break;
+                                Bitmap b = null;
+                                if (it.kind == MovieSense.PHOTO) b = StudioRender.decode(this, Uri.parse(it.uri), 120_000L);
+                                else {
+                                    MediaMetadataRetriever r = new MediaMetadataRetriever();
+                                    try { r.setDataSource(this, Uri.parse(it.uri)); b = r.getFrameAtTime(it.inMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC); }
+                                    finally { try { r.release(); } catch (Exception ignored) {} }
+                                }
+                                if (b == null) continue;
+                                float[] s = MovieSense.kenBurns(MovieSense.M_NONE, 0, b.getWidth(), b.getHeight(), 320, 320);
+                                cv.drawBitmap(b, new android.graphics.Rect(Math.round(s[0]), Math.round(s[1]), Math.round(s[2]), Math.round(s[3])),
+                                        new android.graphics.Rect((n % 2) * 320, (n / 2) * 320, (n % 2) * 320 + 320, (n / 2) * 320 + 320), null);
+                                b.recycle();
+                                n++;
+                            }
+                            said = PhotoAi.look(p, "These are a few pictures from one video he is making (a family event / trip / day). Suggest 5 short, warm Telugu titles "
+                                    + "for the video (2 to 5 words each, Telugu script). Do not name or identify anyone, no song lyrics, no brand names. One title per line, nothing else.", col);
+                            Workshop.spendStudio(this, Math.max(0, est), true);
+                        } catch (Exception e) { err = PhotoAi.why(e); }
+                        final String fs = said, fe = err;
+                        ui.post(() -> {
+                            busy(null, false);
+                            if (fe != null) { message("🤖 జవాబు రాలేదు: " + fe); return; }
+                            List<String> ts = new ArrayList<>();
+                            for (String l : fs.split("\n")) { String x = l.replaceFirst("^[\\s\\d.)•*-]+", "").replace("\"", "").trim(); if (!x.isEmpty() && x.length() <= 60) ts.add(x); }
+                            if (ts.isEmpty()) { message(fs); return; }
+                            new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("🤖 ఏ టైటిల్?")
+                                    .setItems(ts.toArray(new String[0]), (d2, i) -> { if (proj != null) { proj.title = ts.get(i); changed(); } }).setNegativeButton("వద్దు", null).show();
+                        });
+                    });
+                }).setNegativeButton("వద్దు", null).show();
+    }
+
+    // ================================================================ 🗣️ his words (₹0; anything else goes to the brain)
+
+    private WorkshopVoice.Owner owner() {
+        return new WorkshopVoice.Owner() {
+            @Override public Activity screen() { return MovieActivity.this; }
+            @Override public boolean take(String words) { return heard(words); }
+            @Override public void line(String text) { if (text != null && !text.isEmpty()) ui.post(() -> toast(text)); }
+            @Override public void mic(int state) { micBtn.setText(state == WorkshopVoice.LISTENING ? "👂" : "🎙️"); }
+            @Override public boolean front() { return resumed && !destroyed; }
+            @Override public boolean waitWords(String words) { return false; }
+        };
+    }
+
+    private boolean heard(String said) {
+        if (proj == null) return false;
+        MovieSense.Cmd c = MovieSense.command(said, proj.items.size());
+        if (c == null) return false;
+        ui.post(() -> apply(c));
+        return true;
+    }
+
+    private void apply(MovieSense.Cmd c) {
+        if (proj == null) return;
+        MovieSense.Theme th = MovieSense.theme(proj.theme);
+        switch (c.what) {
+            case "title": proj.title = c.text; changed(); toast("✍️ టైటిల్: " + c.text); break;
+            case "ask_title": ask("వీడియో టైటిల్", proj.title, s -> { proj.title = s; changed(); }); break;
+            case "end": proj.end = c.text; changed(); break;
+            case "music_off": proj.music = ""; proj.musicName = ""; changed(); toast("🎵 పాట తీసేశాను"); break;
+            case "music_pick": pickMusic(); break;
+            case "wind_on": proj.wind = true; changed(); toast("🌬️ గాలి శబ్దం తగ్గిస్తాను"); break;
+            case "clip_sound_off": proj.clipSound = false; changed(); break;
+            case "clip_sound_on": proj.clipSound = true; changed(); break;
+            case "remove": if (c.index >= 0 && c.index < proj.items.size()) { proj.items.remove(c.index); if (proj.items.isEmpty()) { saveProject(); home(); } else changed(); toast("🗑️ " + (c.index + 1) + " తీసేశాను"); } break;
+            case "shorter": case "longer": {
+                if (c.index < 0 || c.index >= proj.items.size()) break;
+                MovieSense.Item it = proj.items.get(c.index);
+                boolean less = c.what.equals("shorter");
+                if (it.kind == MovieSense.PHOTO) { float s = it.photoSec > 0 ? it.photoSec : th.photoSec; it.photoSec = Math.max(1, Math.min(8, s + (less ? -1 : 1))); }
+                else { long len = it.outMs - it.inMs; long nl = Math.max(1000, Math.min(it.durMs - it.inMs, len + (less ? -Math.max(1000, len / 4) : Math.max(1000, len / 4)))); it.outMs = it.inMs + nl; }
+                changed();
+                toast((c.index + 1) + (less ? " చిన్నది చేశాను" : " పెద్దది చేశాను"));
+                break;
+            }
+            case "slower": case "faster": {
+                for (MovieSense.Item it : proj.items) if (it.kind == MovieSense.PHOTO) { float s = it.photoSec > 0 ? it.photoSec : th.photoSec; it.photoSec = Math.max(1, Math.min(8, s + (c.what.equals("slower") ? 1 : -0.5f))); }
+                changed();
+                break;
+            }
+            case "theme": proj.theme = c.text; changed(); break;
+            case "q_1080": proj.quality = 1080; changed(); break;
+            case "q_720": proj.quality = 720; changed(); break;
+            case "preview": make(true); break;
+            case "save": make(false); break;
+            default:
+                if (c.what.startsWith("aspect_")) { proj.aspect = c.what.substring(7); changed(); }
+        }
+    }
+}

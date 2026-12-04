@@ -1264,6 +1264,7 @@ public class MainActivity extends Activity implements Tools.Host, VoiceIO.Listen
             case "dress_advisor": DressActivity.open(this, null); break; // 👔 (4 Dec, camera + studio build 6)
             case "photo_extras": StudioExtrasActivity.open(this, null); break; // 🎁 (4 Dec, camera + studio build 7)
             case "video_tools": ProVideoActivity.open(this, null); break; // 🎞️ (4 Dec, camera + studio build 8)
+            case "video_editor": MovieActivity.open(this, null); break; // 🎬 (4 Dec, camera + studio build 9)
             case "passport_photo": PassportActivity.open(this, null, false); break; // 🪪
             case "jarvis_maps": JarvisMaps.open(this, ""); break;
             case "obd": startActivity(new Intent(this, ObdActivity.class)); break;

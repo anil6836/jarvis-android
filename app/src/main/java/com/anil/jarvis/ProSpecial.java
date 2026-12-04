@@ -147,7 +147,8 @@ final class ProSpecial {
                 break;
             case RECIPE:
                 if (shot >= shots.size()) {
-                    line.setText("🎬 " + recipeName + ": అన్ని " + shots.size() + " షాట్లు అయ్యాయి ✅\nవీడియోలు గ్యాలరీలో (DCIM/Jarvis). వీటిని కలిపి ఒక వీడియో చేయడం బిల్డ్ 9 (🎬 వీడియో ఎడిటింగ్) లో.");
+                    line.setText("🎬 " + recipeName + ": అన్ని " + shots.size() + " షాట్లు అయ్యాయి ✅\nవీడియోలు గ్యాలరీలో (DCIM/Jarvis). కలిపి ఒకే వీడియో: 🎞️ నొక్కండి.");
+                    chip("🎞️ ఈ షాట్లు కలిపి వీడియో", true, v -> MovieActivity.open(a, "today"));
                     chip("🔁 మళ్ళీ మొదటి నుంచి", false, v -> { shot = 0; show(); });
                 } else {
                     ProExtras.Shot s = shots.get(shot);

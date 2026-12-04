@@ -1116,6 +1116,13 @@ final class Tools {
                         + "'ఈ ఫోటోలు అన్నీ చిన్నవి చేయి', 'స్టిక్కర్లు చేయి', 'ఆల్బమ్ చేయి', 'క్యాలెండర్ చేయి', 'వాల్‌పేపర్ పెట్టు'. "
                         + "action: open (default) | passport | signature | collage | print | card | portrait | erase | spot | touch | big | ai | batch | stickers | album | calendar | wallpaper. It does NOT edit IDs / certificates / bills.",
                 schema(new String[][]{{"action", "string", "open | passport | signature | collage | print | card | portrait | erase | spot | touch | big | ai | batch | stickers | album | calendar | wallpaper"}}, "action")));
+        DEFS.add(new Def("video_editor",
+                "🎬 Jarvis వీడియో ఎడిటర్ (phone only, free; the 🤖 title idea costs only on his tap): photos + clips (up to 60) joined into one video with our "
+                        + "themes (సాదా / పండుగ / ప్రయాణం / జ్ఞాపకాలు / ఉత్సాహం), Telugu title / captions / end card, the clips' sound and / or his song, trim, auto light, "
+                        + "colour looks, steadying, level horizon, wind-noise filter, shaky parts cut, 720p / 1080p to Movies/Jarvis, saved projects. Use for "
+                        + "'వీడియో ఎడిట్ చేయాలి', 'ఫోటోలతో వీడియో చేయి', 'ఇవాళ తీసిన షాట్లు కలుపు', 'ఇవాళ్టి హైలైట్స్ వీడియో', 'నా వీడియో ప్రాజెక్టులు'. "
+                        + "action: open (default) | new (pick photos / videos) | today (today's Jarvis camera videos joined) | highlights (a day's best, picked for him).",
+                schema(new String[][]{{"action", "string", "open | new | today | highlights"}}, "action")));
         DEFS.add(new Def("dress_advisor",
                 "👔 Jarvis డ్రెస్ సలహా (phone only): his wardrobe in Jarvis (one photo per shirt / T-shirt / pant / jeans / shoes / belt / watch; colour and "
                         + "pattern read on the phone), what to wear today (occasion + weather; not worn this week; not waiting to be washed), which shirt with which "
@@ -1412,6 +1419,7 @@ final class Tools {
             case "photo_camera": return "📸 ప్రో కెమెరా…";
             case "photo_studio": return "🖼️ ఫోటో స్టూడియో…";
             case "dress_advisor": return "👔 డ్రెస్ సలహా…";
+            case "video_editor": return "🎬 వీడియో ఎడిటర్…";
             case "look_through_camera": return "కెమెరాతో చూస్తున్నాను…";
             case "add_mission": return "మిషన్ జోడిస్తున్నాను…";
             default: return "పని చేస్తున్నాను…";
@@ -1757,6 +1765,7 @@ final class Tools {
                 case "photo_camera": return photoCamera(a);
                 case "photo_studio": return photoStudio(a);
                 case "dress_advisor": return dressAdvisor(a);
+                case "video_editor": return videoEditor(a);
                 case "voice_mode": return VoiceSwitch.apply(prefs, a.optString("mode")).toString();
                 case "save_memory": {
                     JSONObject m = store.addMemory(a.optString("text"));
@@ -8528,6 +8537,16 @@ final class Tools {
                         : action.startsWith("stick") ? "WhatsApp stickers" : action.startsWith("album") ? "album PDF" : action.startsWith("calend") ? "calendar PDF"
                         : action.startsWith("wall") ? "wallpaper" : "photo studio")
                 .put("next", "Say one short Telugu line only (e.g. 'స్టూడియో రెడీ, ఫోటో ఎంచుకోండి'); the studio itself hears his next words like 'వెలుగు పెంచు', 'సేవ్'.").toString();
+    }
+
+    /** 🎬 (camera + studio build 9): opens the video editor (new / today's shots / a day's highlights). */
+    private String videoEditor(JSONObject a) throws Exception {
+        if (!Workshop.here(act())) return err("phone_only", "The video editor is on his phone only. Say so in one line.");
+        if (!unlocked()) return err("locked", "The phone is locked and Anil did not unlock it.");
+        String x = a.optString("action", "open").trim().toLowerCase(Locale.ROOT);
+        String start = x.startsWith("new") ? "new" : x.startsWith("today") ? "today" : x.startsWith("high") ? "highlights" : null;
+        MovieActivity.open(act(), start);
+        return ok().put("opened", "video editor" + (start == null ? "" : ": " + start)).put("next", "One short Telugu line only.").toString();
     }
 
     /** 👔 (camera + studio build 6): opens the dress advisor; "today" / "buy" also give the answer to say. Jarvis never buys or pays. */

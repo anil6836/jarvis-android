@@ -598,6 +598,11 @@
             android:taskAffinity="com.anil.jarvis.procam"
             android:screenOrientation="portrait" />
         <activity
+            android:name=".MovieActivity"
+            android:exported="false"
+            android:label="Jarvis వీడియో ఎడిటర్"
+            android:screenOrientation="portrait" />
+        <activity
             android:name=".ProVideoActivity"
             android:exported="false"
             android:label="Jarvis వీడియో పనులు"
