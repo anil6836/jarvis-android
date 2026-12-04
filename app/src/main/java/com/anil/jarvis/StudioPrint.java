@@ -39,7 +39,7 @@ final class StudioPrint {
 
     /** Small photos (passport and the like) filling a sheet; count 0 = as many as fit. */
     static byte[] sheet(Bitmap photo, double sheetW, double sheetH, double pw, double ph, int count, boolean borderless, String note) {
-        double margin = borderless ? 0 : 4, gap = borderless ? 0 : 2;
+        double margin = borderless ? 0 : 3, gap = borderless ? 0 : 2; // (3 mm edge: 8 passport photos fit on 4×6)
         int[] way = StudioFx.bestWay(sheetW, sheetH, pw, ph, margin, gap);
         double W = way[0] == 1 ? sheetH : sheetW, H = way[0] == 1 ? sheetW : sheetH;
         List<double[]> cells = StudioFx.layout(W, H, pw, ph, margin, gap, count);
@@ -163,7 +163,7 @@ final class StudioPrint {
     }
 
     static int count(double sw, double sh, double pw, double ph, boolean borderless) {
-        return StudioFx.bestWay(sw, sh, pw, ph, borderless ? 0 : 4, borderless ? 0 : 2)[1];
+        return StudioFx.bestWay(sw, sh, pw, ph, borderless ? 0 : 3, borderless ? 0 : 2)[1];
     }
 
     /** A normal photo: paper and how many per sheet. */
