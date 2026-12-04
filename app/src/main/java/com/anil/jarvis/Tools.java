@@ -1105,11 +1105,13 @@ final class Tools {
                         + "🧽 erase small things by finger, 🩹 spots / scratches, 🔍 save up to 2× bigger, 🧠 advice when a photo opens, 😊 a light natural "
                         + "touch-up (never for passport photos), 🎞️ 3D photo; 🖼️ picture AI (paid, cost shown first, his tap, the AI per job his pick): "
                         + "old / damaged photo repair, heavy blur fix, 4× bigger, black-and-white → colour, change by words, big erase, sky, light, "
-                        + "edges, styles, product photo, poster background, group best moment, a mark for a photo. The original photo is never changed. Use for 'ఫోటో ఎడిట్ చేయాలి', "
+                        + "edges, styles, product photo, poster background, group best moment, a mark for a photo; 🎁 extras (free): up to 50 photos at once (fix, WhatsApp / form size, KB limit), "
+                        + "WhatsApp sticker packs from his photos, an album PDF, a 12-month calendar PDF, phone wallpaper (home / lock) and a watch photo. The original photo is never changed. Use for 'ఫోటో ఎడిట్ చేయాలి', "
                         + "'ఫోటో స్టూడియో', 'పాస్‌పోర్ట్ ఫోటో చేయి', 'కొలాజ్ చేయి', 'ఫోటో ప్రింట్', 'పుట్టినరోజు కార్డు', 'సంతకం క్లీన్ చేయి', "
                         + "'వెనకాల బ్లర్ చేయి', 'ఫోటోలో ఇది చెరిపేయి', 'మచ్చలు తీసేయి', 'ఫోటో పెద్దది చేయి', 'పాత ఫోటో బాగుచేయి', 'ఈ ఫోటోకి రంగులు పెట్టు'. "
-                        + "action: open (default) | passport | signature | collage | print | card | portrait | erase | spot | touch | big | ai. It does NOT edit IDs / certificates / bills.",
-                schema(new String[][]{{"action", "string", "open | passport | signature | collage | print | card | portrait | erase | spot | touch | big | ai"}}, "action")));
+                        + "'ఈ ఫోటోలు అన్నీ చిన్నవి చేయి', 'స్టిక్కర్లు చేయి', 'ఆల్బమ్ చేయి', 'క్యాలెండర్ చేయి', 'వాల్‌పేపర్ పెట్టు'. "
+                        + "action: open (default) | passport | signature | collage | print | card | portrait | erase | spot | touch | big | ai | batch | stickers | album | calendar | wallpaper. It does NOT edit IDs / certificates / bills.",
+                schema(new String[][]{{"action", "string", "open | passport | signature | collage | print | card | portrait | erase | spot | touch | big | ai | batch | stickers | album | calendar | wallpaper"}}, "action")));
         DEFS.add(new Def("dress_advisor",
                 "👔 Jarvis డ్రెస్ సలహా (phone only): his wardrobe in Jarvis (one photo per shirt / T-shirt / pant / jeans / shoes / belt / watch; colour and "
                         + "pattern read on the phone), what to wear today (occasion + weather; not worn this week; not waiting to be washed), which shirt with which "
@@ -8500,10 +8502,18 @@ final class Tools {
         String action = a.optString("action", "open").trim().toLowerCase(Locale.ROOT);
         if (action.startsWith("pass")) PassportActivity.open(act(), null, false);
         else if (action.startsWith("sign")) PassportActivity.open(act(), null, true);
+        else if (action.startsWith("batch") || action.startsWith("many") || action.startsWith("compress") || action.startsWith("resize")) StudioExtrasActivity.open(act(), "batch");
+        else if (action.startsWith("stick")) StudioExtrasActivity.open(act(), "stickers");
+        else if (action.startsWith("album")) StudioExtrasActivity.open(act(), "album");
+        else if (action.startsWith("calend")) StudioExtrasActivity.open(act(), "calendar");
+        else if (action.startsWith("wall")) StudioExtrasActivity.open(act(), "wallpaper");
         else StudioActivity.open(act(), null, action.startsWith("coll") ? "collage" : action.startsWith("print") ? "print" : action.startsWith("card") ? "card"
                 : action.startsWith("portrait") ? "portrait" : action.startsWith("erase") ? "erase" : action.startsWith("spot") ? "spot"
                 : action.startsWith("touch") ? "touch" : action.startsWith("big") || action.startsWith("up") ? "big" : action.startsWith("ai") ? "ai" : null);
-        return ok().put("opened", action.startsWith("pass") ? "passport photo" : action.startsWith("sign") ? "signature cleaner" : "photo studio")
+        return ok().put("opened", action.startsWith("pass") ? "passport photo" : action.startsWith("sign") ? "signature cleaner"
+                        : action.startsWith("batch") || action.startsWith("many") || action.startsWith("compress") || action.startsWith("resize") ? "many photos at once"
+                        : action.startsWith("stick") ? "WhatsApp stickers" : action.startsWith("album") ? "album PDF" : action.startsWith("calend") ? "calendar PDF"
+                        : action.startsWith("wall") ? "wallpaper" : "photo studio")
                 .put("next", "Say one short Telugu line only (e.g. 'స్టూడియో రెడీ, ఫోటో ఎంచుకోండి'); the studio itself hears his next words like 'వెలుగు పెంచు', 'సేవ్'.").toString();
     }
 

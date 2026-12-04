@@ -1214,13 +1214,16 @@ final class StudioRender {
     }
 
     /** A new photo in Pictures/Jarvis/studio (no place / GPS in it). */
-    static Uri save(Context c, byte[] jpg, String name) throws IOException {
+    static Uri save(Context c, byte[] jpg, String name) throws IOException { return save(c, jpg, name, FOLDER); }
+
+    /** The same in another Pictures folder (build 7: Jarvis/batch, Jarvis/wallpaper). */
+    static Uri save(Context c, byte[] jpg, String name, String folder) throws IOException {
         ContentResolver cr = c.getContentResolver();
         if (Build.VERSION.SDK_INT >= 29) {
             ContentValues v = new ContentValues();
             v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
             v.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
-            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/" + FOLDER);
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/" + folder);
             v.put(MediaStore.MediaColumns.IS_PENDING, 1);
             Uri u = cr.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
             if (u == null) throw new IOException("సేవ్ కాలేదు");
@@ -1230,7 +1233,7 @@ final class StudioRender {
             cr.update(u, done, null, null);
             return u;
         }
-        @SuppressWarnings("deprecation") java.io.File d = new java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), FOLDER);
+        @SuppressWarnings("deprecation") java.io.File d = new java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), folder);
         //noinspection ResultOfMethodCallIgnored
         d.mkdirs();
         java.io.File f = new java.io.File(d, name);

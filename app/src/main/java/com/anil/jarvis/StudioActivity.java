@@ -396,7 +396,9 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         String[][] tiles = {{"🪪", "పాస్‌పోర్ట్ / ఫారమ్ ఫోటో", "passport"}, {"🖨️", "ప్రింట్ (అసలు సైజు)", "print"}, {"🧩", "కొలాజ్ (2–9 ఫోటోలు)", "collage"},
                 {"🎉", "శుభాకాంక్షల కార్డు", "card"}, {"🧍", "నేపథ్యం మార్చు", "bg"}, {"🙈", "ముఖం / నంబర్ దాచు", "hide"}, {"✍️", "సంతకం క్లీనర్", "sign"}, {"🎨", "లుక్స్ (రంగుల శైలి)", "looks"},
                 {"🌫️", "పోర్ట్రెయిట్ బ్లర్", "portrait"}, {"🧽", "చిన్న వస్తువు చెరుపు", "erase"}, {"🩹", "మచ్చలు / గీతలు", "spot"}, {"🔍", "2× పెద్దది", "big"},
-                {"🖼️", "AI పనులు (పాత ఫోటో, రంగులు…)", "ai"}, {"👨‍👩‍👦", "గుంపు ఫోటో: అందరూ బాగున్నది", "ai_group"}};
+                {"🖼️", "AI పనులు (పాత ఫోటో, రంగులు…)", "ai"}, {"👨‍👩‍👦", "గుంపు ఫోటో: అందరూ బాగున్నది", "ai_group"},
+                {"📦", "50 ఫోటోలు ఒకేసారి (సైజు, KB)", "x_batch"}, {"🏷️", "WhatsApp స్టిక్కర్లు", "x_stickers"}, {"📒", "ఆల్బమ్ PDF", "x_album"},
+                {"📅", "క్యాలెండర్ PDF", "x_calendar"}, {"🖼️", "వాల్‌పేపర్ (ఫోన్ / ⌚ వాచ్)", "x_wallpaper"}};
         int W = (getResources().getDisplayMetrics().widthPixels - dp(28 + 12)) / 2;
         for (String[] t : tiles) {
             LinearLayout tile = new LinearLayout(this);
@@ -434,6 +436,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
     }
 
     private void homeTool(String t) {
+        if (t.startsWith("x_")) { StudioExtrasActivity.open(this, t.substring(2)); return; } // 🎁 build 7
         switch (t) {
             case "passport": PassportActivity.open(this, null, false); break;
             case "sign": PassportActivity.open(this, null, true); break;

@@ -44,6 +44,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <!-- Android 8 / 9 only: files Jarvis makes (cards, PDFs) saved in the phone's Downloads folder -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -597,6 +598,11 @@
             android:taskAffinity="com.anil.jarvis.procam"
             android:screenOrientation="portrait" />
         <activity
+            android:name=".StudioExtrasActivity"
+            android:exported="false"
+            android:label="Jarvis ఫోటో అదనపువి"
+            android:screenOrientation="portrait" />
+        <activity
             android:name=".DressActivity"
             android:exported="false"
             android:label="Jarvis డ్రెస్ సలహా"
@@ -765,6 +771,13 @@
             </intent-filter>
         </service>
 
+        <!-- 🏷️ his sticker packs, readable only by WhatsApp (its own sample app's way) -->
+        <provider
+            android:name=".StickerProvider"
+            android:authorities="com.anil.jarvis.stickers"
+            android:enabled="true"
+            android:exported="true"
+            android:readPermission="com.whatsapp.sticker.READ" />
         <provider
             android:name=".PhotoProvider"
             android:authorities="com.anil.jarvis.photos"

@@ -112,7 +112,10 @@ final class StudioPrint {
     }
 
     /** Android's print screen for this PDF (he chooses the printer and presses print). */
-    static void print(Activity a, byte[] pdf, String job, double sheetW, double sheetH) {
+    static void print(Activity a, byte[] pdf, String job, double sheetW, double sheetH) { print(a, pdf, job, sheetW, sheetH, 1); }
+
+    /** The same for a PDF of many pages (📒 album, 📅 calendar: build 7). */
+    static void print(Activity a, byte[] pdf, String job, double sheetW, double sheetH, int pages) {
         PrintManager pm = (PrintManager) a.getSystemService(Context.PRINT_SERVICE);
         if (pm == null) { Toast.makeText(a, "ఈ ఫోన్‌లో ప్రింట్ సేవ లేదు, PDF పంపండి", Toast.LENGTH_LONG).show(); return; }
         PrintAttributes.MediaSize ms = Math.abs(Math.min(sheetW, sheetH) - 210) < 1 ? PrintAttributes.MediaSize.ISO_A4
@@ -124,7 +127,7 @@ final class StudioPrint {
         pm.print(job, new PrintDocumentAdapter() {
             @Override public void onLayout(PrintAttributes o, PrintAttributes n, CancellationSignal cs, LayoutResultCallback cb, Bundle extras) {
                 if (cs.isCanceled()) { cb.onLayoutCancelled(); return; }
-                cb.onLayoutFinished(new PrintDocumentInfo.Builder(job + ".pdf").setContentType(PrintDocumentInfo.CONTENT_TYPE_PHOTO).setPageCount(1).build(), true);
+                cb.onLayoutFinished(new PrintDocumentInfo.Builder(job + ".pdf").setContentType(pages > 1 ? PrintDocumentInfo.CONTENT_TYPE_DOCUMENT : PrintDocumentInfo.CONTENT_TYPE_PHOTO).setPageCount(Math.max(1, pages)).build(), true);
             }
 
             @Override public void onWrite(PageRange[] pages, ParcelFileDescriptor dst, CancellationSignal cs, WriteResultCallback cb) {
