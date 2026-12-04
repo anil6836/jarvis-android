@@ -648,6 +648,7 @@ final class ProShot {
             StringBuilder ln = new StringBuilder();
             for (float[] x : lenses) { if (ln.length() > 0) ln.append(", "); ln.append(trimZoom(x[0])).append("×"); if (x[1] > 0) ln.append(" (").append(Math.round(x[1])).append("mm)"); }
             l.add((lenses.size() > 1 ? "✅" : "⚠️") + " లెన్సులు: " + (ln.length() == 0 ? "1× మాత్రమే" : ln) + " · జూమ్ " + trimZoom(zoomMin) + "× – " + trimZoom(zoomMax) + "×");
+            if (zoomMax < 100f) l.add("🔍 Jarvis జూమ్: " + trimZoom(zoomMax) + "× దాటాక 100× వరకు (వెనక కెమెరా ఫోటోలకి మాత్రమే; 4 ఫోటోలు కలిపి మధ్య భాగం పెద్దది చేస్తాను, కొంచెం మెత్తగా వస్తుంది. వీడియో, RAW " + trimZoom(zoomMax) + "× వరకే)");
             l.add("✅ ఫోటో సైజ్: సుమారు " + jpegMp + " MP" + (heic ? " (HEIF కూడా)" : ""));
             l.add((raw ? "✅" : "❌") + " RAW (DNG) ఫోటో" + (raw ? "" : ": ఈ ఫోన్ వేరే యాప్‌లకి ఇవ్వడం లేదు"));
             l.add((manualSensor ? "✅" : "❌") + " మాన్యువల్ ISO / షట్టర్ / ఫోకస్" + (manualSensor ? " (ISO " + isoMin + "–" + isoMax + ", " + shutterText(shutterMin) + " – " + shutterText(shutterMax) + ")" : ": ఆటో మాత్రమే, EV మార్చొచ్చు"));

@@ -69,6 +69,32 @@ jobs:
             || { rm -f "$F"; echo "::warning::Hand sign model not downloaded; the workshop's hand signs are off in this build"; }
           ls -la app/src/main/assets
 
+      - name: Download the photo studio's cut-out models and Telugu fonts
+        shell: bash
+        run: |
+          # Not fatal: without the models the studio's ✂️ background / passport white background say the model did not come;
+          # without the fonts the studio uses the phone's own Telugu letters. Models: Google MediaPipe (Apache-2.0). Fonts: SIL Open Font License 1.1.
+          D=app/src/main/assets/studio
+          mkdir -p "$D/fonts"
+          curl -fsSL --retry 3 -o "$D/selfie_multiclass_256x256.tflite" "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite" \
+            || { rm -f "$D/selfie_multiclass_256x256.tflite"; echo "::warning::People cut-out model not downloaded; the studio's background change is off in this build"; }
+          curl -fsSL --retry 3 -o "$D/magic_touch.tflite" "https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/latest/magic_touch.tflite" \
+            || { rm -f "$D/magic_touch.tflite"; echo "::warning::Tap cut-out model not downloaded; the studio's 'cut this thing' is off in this build"; }
+          for f in "$D"/*.tflite; do if [ -f "$f" ] && [ "$(stat -c %s "$f")" -lt 100000 ]; then echo "::warning::$f is too small, removed"; rm -f "$f"; fi; done
+          for p in ramabhadra/Ramabhadra-Regular mandali/Mandali-Regular gidugu/Gidugu-Regular suranna/Suranna-Regular tenaliramakrishna/TenaliRamakrishna-Regular \
+                   mallanna/Mallanna-Regular ntr/NTR-Regular gurajada/Gurajada-Regular timmana/Timmana-Regular sirivennela/Sirivennela-Regular \
+                   raviprakash/RaviPrakash-Regular lakkireddy/LakkiReddy-Regular; do
+            n=$(basename "$p"); fam=$(dirname "$p")
+            if curl -fsSL --retry 2 -o "$D/fonts/$n.ttf" "https://github.com/google/fonts/raw/main/ofl/$p.ttf" \
+               && head -c 4 "$D/fonts/$n.ttf" | od -An -tx1 | grep -Eq "00 01 00 00|74 72 75 65|4f 54 54 4f"; then
+              curl -fsSL --retry 2 -o "$D/fonts/OFL-$n.txt" "https://github.com/google/fonts/raw/main/ofl/$fam/OFL.txt" \
+                || echo "$n: SIL Open Font License 1.1 (https://openfontlicense.org), from github.com/google/fonts ofl/$fam" > "$D/fonts/OFL-$n.txt"
+            else
+              rm -f "$D/fonts/$n.ttf"; echo "::warning::Telugu font $n not downloaded"
+            fi
+          done
+          ls -la "$D" "$D/fonts"
+
       - name: Download the face memory model (FaceNet), published next to the APK
         shell: bash
         run: |

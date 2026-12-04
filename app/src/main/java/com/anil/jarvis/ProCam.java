@@ -94,6 +94,7 @@ final class ProCam {
         boolean safety;               // 🛟 three exposures, the best kept
         boolean burst;                // three quick shots, the sharpest kept
         boolean raw;                  // RAW (DNG) beside the JPEG
+        float digital = 1f;           // 🔍 Jarvis zoom: the middle 1/digital made full size (4 frames added first)
         String note = "";
     }
 
@@ -135,6 +136,14 @@ final class ProCam {
     private int maxAeRegions, maxAfRegions;
     private boolean zoomRatioApi;
     private float zoom = 1f;
+    /**
+     * 🔍 Jarvis zoom on top of the camera's own (build 2, 4 Dec 2026): past the most the phone gives other apps (10× on
+     * his S25 Ultra) up to 100×, the middle of the picture made bigger, like the old Jarvis camera. Photos only (back
+     * camera): the screen shows it bigger, a photo takes 4 frames at the camera's top zoom, adds them (less grain),
+     * cuts the middle and makes it full size again. Video and RAW stay at the camera's own zoom.
+     */
+    private volatile float digital = 1f;
+    static final float MAX_TOTAL = 100f;
 
     // what he set / the plan
     volatile ProShot.Settings set = new ProShot.Settings();
@@ -187,6 +196,12 @@ final class ProCam {
     boolean isFront() { return front; }
     int mode() { return mode; }
     float zoom() { return zoom; }
+    /** Jarvis zoom on top (1 = none). */
+    float digital() { return digital; }
+    /** What he sees: the camera's zoom × Jarvis zoom. */
+    float total() { return zoom * digital; }
+    /** The most zoom now: 100× for photos on the back camera, else the camera's own. */
+    float maxTotal() { return mode == PHOTO && !front ? Math.max(power.caps.zoomMax, MAX_TOTAL) : power.caps.zoomMax; }
     int sensorDeg() { return sensorDeg; }
     boolean open() { return dev != null && (ses != null || extSes != null); }
     int sessionExt() { return sesExt; }
@@ -228,12 +243,14 @@ final class ProCam {
         if (power.frontId == null || recording || shooting) return;
         front = !front;
         zoom = 1f;
+        digital = 1f;
         if (bg != null) bg.post(() -> { closeCamera(); openCamera(); });
     }
 
     void setMode(int m) {
         if (m == mode || recording || shooting) return;
         mode = m;
+        if (m == VIDEO) digital = 1f; // (video stays at the camera's own zoom)
         if (bg != null) bg.post(() -> { if (dev != null) configure(m == PHOTO ? pinnedExt : ProShot.EXT_NONE, false); });
     }
 
@@ -585,8 +602,11 @@ final class ProCam {
         });
     }
 
+    /** The zoom he wants (what he sees): the camera's own first, then 🔍 Jarvis zoom on top (photos, back camera). */
     void setZoom(float z) {
-        zoom = Math.max(power.caps.zoomMin, Math.min(power.caps.zoomMax, z));
+        float t = Math.max(power.caps.zoomMin, Math.min(maxTotal(), z));
+        zoom = Math.max(power.caps.zoomMin, Math.min(power.caps.zoomMax, t));
+        digital = t > zoom * 1.005f ? t / zoom : 1f;
         apply();
     }
 
@@ -643,10 +663,11 @@ final class ProCam {
                     return;
                 }
                 if (s.ext >= 0) { extCapture(s); return; }
-                if ((s.mergeNight || s.mergeHdr) && yuvSize != null) {
+                if ((s.mergeNight || s.mergeHdr || s.digital > 1.01f) && yuvSize != null) {
                     afterConfig = () -> bg.postDelayed(() -> mergeCapture(s), 350);
                     configure(ProShot.EXT_NONE, true);
-                    busy(s.mergeHdr ? "🌅 3 ఫోటోలు తీస్తున్నాను, కదలకండి…" : "🌙 4 ఫోటోలు తీస్తున్నాను, కదలకండి…");
+                    busy(s.mergeHdr ? "🌅 3 ఫోటోలు తీస్తున్నాను, కదలకండి…" : s.mergeNight ? "🌙 4 ఫోటోలు తీస్తున్నాను, కదలకండి…"
+                            : "🔍 " + ProShot.trimZoom(zoom * s.digital) + "×: 4 ఫోటోలు తీస్తున్నాను, కదలకండి…");
                     return;
                 }
                 if (sesExt >= 0 || mergeSession) { // (a normal shot while another session runs: back to normal first)
@@ -783,6 +804,10 @@ final class ProCam {
                     else { pick = ProShot.sharpest(sh); note = (note.isEmpty() ? "" : note + " · ") + "📸 3 లో బాగా షార్ప్‌గా ఉన్నది ఉంచాను"; }
                 }
                 byte[] out = all.get(pick);
+                if (s != null && s.digital > 1.01f) { // (no frames for adding: the one photo's middle made bigger)
+                    out = zoomJpeg(out, s.digital);
+                    note = (note.isEmpty() ? "" : note + " · ") + "🔍 Jarvis జూమ్ " + ProShot.trimZoom(zoom * s.digital) + "×";
+                }
                 if ("1:1".equals(set.aspect)) out = square(out);
                 save(out, note, -1);
             } catch (Throwable t) {
@@ -891,7 +916,9 @@ final class ProCam {
         final Shot s = shot;
         final int deg = jpegDeg();
         backToNormal();
-        busy(s.mergeHdr ? "🌅 3 ఫోటోలు కలుపుతున్నాను…" : "🌙 4 ఫోటోలు కలుపుతున్నాను…");
+        final boolean jz = s.digital > 1.01f;
+        final String jzText = "🔍 Jarvis జూమ్ " + ProShot.trimZoom(zoom * s.digital) + "×";
+        busy(s.mergeHdr ? "🌅 3 ఫోటోలు కలుపుతున్నాను…" : jz && !s.mergeNight ? "🔍 4 ఫోటోలు కలిపి పెద్దది చేస్తున్నాను…" : "🌙 4 ఫోటోలు కలుపుతున్నాను…");
         work.execute(() -> {
             try {
                 int[][] sh = new int[frames.size()][];
@@ -899,11 +926,17 @@ final class ProCam {
                 for (int i = 1; i < frames.size(); i++) sh[i] = ProMerge.shift(frames.get(0), frames.get(i), w, h);
                 byte[] out = s.mergeHdr ? ProMerge.fuse(frames, w, h, sh) : ProMerge.average(frames, w, h, sh, 28);
                 frames.clear();
-                ByteArrayOutputStream bo = new ByteArrayOutputStream(w * h / 3);
-                new YuvImage(out, ImageFormat.NV21, w, h, null).compressToJpeg(new Rect(0, 0, w, h), 95, bo);
-                byte[] jpg = bo.toByteArray();
+                byte[] jpg;
+                if (jz) jpg = zoomNv21(out, w, h, s.digital);
+                else {
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream(w * h / 3);
+                    new YuvImage(out, ImageFormat.NV21, w, h, null).compressToJpeg(new Rect(0, 0, w, h), 95, bo);
+                    jpg = bo.toByteArray();
+                }
                 if ("1:1".equals(set.aspect)) jpg = square(jpg);
-                save(jpg, (s.note.isEmpty() ? "" : s.note + " · ") + (s.mergeHdr ? "🌅 మా HDR (3 ఫోటోలు కలిపి)" : "🌙 మా నైట్ (4 ఫోటోలు కలిపి)"), deg);
+                String what = s.mergeHdr ? "🌅 మా HDR (3 ఫోటోలు కలిపి)" : s.mergeNight ? "🌙 మా నైట్ (4 ఫోటోలు కలిపి)" : "";
+                if (jz) what = (what.isEmpty() ? "" : what + " · ") + jzText + (s.mergeNight ? "" : " (4 ఫోటోలు కలిపి)");
+                save(jpg, (s.note.isEmpty() ? "" : s.note + " · ") + what, deg);
             } catch (Throwable t) {
                 tellProblem("ఫోటోలు కలపలేకపోయాను");
             }
@@ -953,6 +986,49 @@ final class ProCam {
         b.getPixels(px, 0, w, 0, 0, w, h);
         b.recycle();
         return ProShot.read(px, w, h, null);
+    }
+
+    /** 🔍 Jarvis zoom: the middle 1/k of an NV21 picture (after adding frames), made full size again. */
+    static byte[] zoomNv21(byte[] nv, int w, int h, float k) {
+        int cw = Math.max(16, Math.round(w / k)) & ~1, chh = Math.max(16, Math.round(h / k)) & ~1;
+        int x = ((w - cw) / 2) & ~1, y = ((h - chh) / 2) & ~1;
+        ByteArrayOutputStream bo = new ByteArrayOutputStream(cw * chh);
+        new YuvImage(nv, ImageFormat.NV21, w, h, null).compressToJpeg(new Rect(x, y, x + cw, y + chh), 98, bo);
+        byte[] j = bo.toByteArray();
+        Bitmap b = BitmapFactory.decodeByteArray(j, 0, j.length);
+        return b == null ? j : bigger(b, w, h);
+    }
+
+    /** 🔍 Jarvis zoom of one JPEG: its middle 1/k made full size again (its own turn kept). */
+    @SuppressWarnings("deprecation")
+    private byte[] zoomJpeg(byte[] jpg, float k) {
+        try {
+            android.graphics.BitmapRegionDecoder d = android.graphics.BitmapRegionDecoder.newInstance(jpg, 0, jpg.length, false);
+            int w = d.getWidth(), h = d.getHeight();
+            int cw = Math.max(16, Math.round(w / k)), chh = Math.max(16, Math.round(h / k));
+            int x = (w - cw) / 2, y = (h - chh) / 2;
+            Bitmap b = d.decodeRegion(new Rect(x, y, x + cw, y + chh), null);
+            d.recycle();
+            if (b == null) return jpg;
+            byte[] out = bigger(b, w, h);
+            int ori = exifOrientation(jpg);
+            return ori > 1 ? withOrientation(out, ori) : out;
+        } catch (Throwable t) { return jpg; }
+    }
+
+    /** Smoothly bigger (doubling steps, then the last one), as JPEG 95. */
+    private static byte[] bigger(Bitmap b, int W, int H) {
+        while (b.getWidth() * 2 < W) {
+            Bitmap n = Bitmap.createScaledBitmap(b, b.getWidth() * 2, b.getHeight() * 2, true);
+            if (n != b) b.recycle();
+            b = n;
+        }
+        Bitmap n = Bitmap.createScaledBitmap(b, W, H, true);
+        if (n != b) b.recycle();
+        ByteArrayOutputStream bo = new ByteArrayOutputStream(W * H / 4);
+        n.compress(Bitmap.CompressFormat.JPEG, 95, bo);
+        n.recycle();
+        return bo.toByteArray();
     }
 
     /** 1:1: the middle square of the photo (its own turn kept). */
@@ -1211,7 +1287,7 @@ final class ProCam {
     /** For "ఎందుకు?": what is on now, in words. */
     String state() {
         List<String> l = new ArrayList<>();
-        l.add(front ? "ముందు కెమెరా" : "వెనక కెమెరా " + ProShot.trimZoom(zoom) + "×");
+        l.add(front ? "ముందు కెమెరా" : "వెనక కెమెరా " + ProShot.trimZoom(zoom * digital) + "×" + (digital > 1.01f ? " (🔍 Jarvis జూమ్)" : ""));
         if (sesExt >= 0) l.add("Samsung " + ProShot.EXT_NAME[sesExt]);
         l.add("ISO " + lastIso + ", " + ProShot.shutterText(lastExp));
         return ProShot.join(l, " · ");

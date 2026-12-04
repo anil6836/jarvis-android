@@ -1093,8 +1093,17 @@ final class Tools {
                         + "Telugu tips (tilt, eyes closed, backlight, shake…), manual ISO / shutter / focus / WB / EV, 🛟 safety shots, RAW, 4K video, "
                         + "voice / palm / smile / timer / watch shutters. Use for 'ఫోటో కెమెరా తెరువు', 'మంచి ఫోటో తీయాలి', 'ప్రో కెమెరా', 'వీడియో తీయాలి', "
                         + "'సెల్ఫీ తీయి'. action: open (photo, default) | video | selfie | check (what this phone's camera allows). Once open, the camera "
-                        + "hears 'ఫోటో తీయి', 'వీడియో మొదలు', 'ఆపు', 'జూమ్ 3', 'టైమర్', 'ఎందుకు?' itself.",
+                        + "hears 'ఫోటో తీయి', 'వీడియో మొదలు', 'ఆపు', 'జూమ్ 3' (up to 100× for photos: past the phone's 10× Jarvis zooms the middle), 'టైమర్', 'ఎందుకు?' itself.",
                 schema(new String[][]{{"action", "string", "open | video | selfie | check"}}, "action")));
+        DEFS.add(new Def("photo_studio",
+                "🖼️ Jarvis ఫోటో స్టూడియో (phone only, free, no AI): edit photos (✨ one-touch fix, cut / turn / straighten / sizes, light-colour "
+                        + "sliders, a little blur fix, grain cleaning, colour looks incl. black-and-white, Telugu words, stickers, frames, greeting cards for "
+                        + "birthday / wedding day / festival / new year / congrats / invitation / thanks, new background on the phone, hide faces / number plates "
+                        + "/ addresses, before-after), 🧩 collage, 🖨️ real-size printing, 🪪 passport / visa / form photos (white background, exact size, KB "
+                        + "limit, checklist, print sheet) and ✍️ signature cleaning. The original photo is never changed. Use for 'ఫోటో ఎడిట్ చేయాలి', "
+                        + "'ఫోటో స్టూడియో', 'పాస్‌పోర్ట్ ఫోటో చేయి', 'కొలాజ్ చేయి', 'ఫోటో ప్రింట్', 'పుట్టినరోజు కార్డు', 'సంతకం క్లీన్ చేయి'. "
+                        + "action: open (default) | passport | signature | collage | print | card. It does NOT edit IDs / certificates / bills.",
+                schema(new String[][]{{"action", "string", "open | passport | signature | collage | print | card"}}, "action")));
         DEFS.add(new Def("look_at_screen",
                 "Look at what is on Anil's phone screen (the app he was using when he called Jarvis) and answer a question about it, e.g. 'what is on my screen', 'what should I reply to this message', 'explain this'.",
                 schema(new String[][]{{"question", "string", "What Anil wants to know about the screen"}}, "question")));
@@ -1379,6 +1388,7 @@ final class Tools {
             case "look_at_screen": return "స్క్రీన్ చూస్తున్నాను…";
             case "jarvis_camera": return "Jarvis కెమెరా…";
             case "photo_camera": return "📸 ప్రో కెమెరా…";
+            case "photo_studio": return "🖼️ ఫోటో స్టూడియో…";
             case "look_through_camera": return "కెమెరాతో చూస్తున్నాను…";
             case "add_mission": return "మిషన్ జోడిస్తున్నాను…";
             default: return "పని చేస్తున్నాను…";
@@ -1722,6 +1732,7 @@ final class Tools {
                 case "look_through_camera": return camera(a);
                 case "jarvis_camera": return jarvisCamera(a);
                 case "photo_camera": return photoCamera(a);
+                case "photo_studio": return photoStudio(a);
                 case "voice_mode": return VoiceSwitch.apply(prefs, a.optString("mode")).toString();
                 case "save_memory": {
                     JSONObject m = store.addMemory(a.optString("text"));
@@ -8462,6 +8473,18 @@ final class Tools {
                 .putExtra(ProCameraActivity.EXTRA_POWER, action.startsWith("check"));
         start(i);
         return ok().put("opened", "pro camera").put("next", "Say one short Telugu line only (e.g. 'కెమెరా రెడీ, \"ఫోటో తీయి\" అనండి'); the camera itself hears his next words.").toString();
+    }
+
+    /** 🖼️ The photo studio / 🪪 passport photo / ✍️ signature screens (camera + studio build 2). */
+    private String photoStudio(JSONObject a) throws Exception {
+        if (!Workshop.here(act())) return err("phone_only", "The photo studio is on his phone only. Say so in one line.");
+        if (!unlocked()) return err("locked", "The phone is locked and Anil did not unlock it.");
+        String action = a.optString("action", "open").trim().toLowerCase(Locale.ROOT);
+        if (action.startsWith("pass")) PassportActivity.open(act(), null, false);
+        else if (action.startsWith("sign")) PassportActivity.open(act(), null, true);
+        else StudioActivity.open(act(), null, action.startsWith("coll") ? "collage" : action.startsWith("print") ? "print" : action.startsWith("card") ? "card" : null);
+        return ok().put("opened", action.startsWith("pass") ? "passport photo" : action.startsWith("sign") ? "signature cleaner" : "photo studio")
+                .put("next", "Say one short Telugu line only (e.g. 'స్టూడియో రెడీ, ఫోటో ఎంచుకోండి'); the studio itself hears his next words like 'వెలుగు పెంచు', 'సేవ్'.").toString();
     }
 
     private String itemPlace(JSONObject a) throws Exception {

@@ -105,7 +105,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
     private FrameLayout root;
     private TextureView tex;
     private Marks marks;
-    private TextView autoLine, tipView, warnView, recView, levelChip, zoomHint, shutter, busyView, savedView;
+    private TextView autoLine, tipView, warnView, recView, levelChip, zoomHint, shutter, busyView, savedView, jzView;
     private ImageView thumb;
     private LinearLayout zoomRow, extRow, manualRow, seekBox;
     private TextView photoTab, videoTab, micBtn;
@@ -236,7 +236,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
     }
 
     private void saveSettings() {
-        set.zoom = cam.zoom();
+        set.zoom = cam.total();
         p.sp.edit().putString(K_SET, set.toJson().toString()).apply();
     }
 
@@ -314,6 +314,13 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         LinearLayout.LayoutParams zl = new LinearLayout.LayoutParams(-2, -2);
         zl.topMargin = dp(6);
         under.addView(zoomHint, zl);
+        jzView = Ui.text(this, "", 12.5f, Color.WHITE);
+        jzView.setBackground(Ui.round(this, 0xCC0C1D29, 0xCCF2B24C, 10));
+        jzView.setPadding(dp(10), dp(4), dp(10), dp(4));
+        jzView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams jl = new LinearLayout.LayoutParams(-2, -2);
+        jl.topMargin = dp(6);
+        under.addView(jzView, jl);
         root.addView(under, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         tipView = Ui.text(this, "", 16, Color.WHITE);
@@ -362,7 +369,9 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         bottom.addView(scroll(extRow));
         zoomRow = row();
         zoomRow.setGravity(Gravity.CENTER);
-        bottom.addView(zoomRow, new LinearLayout.LayoutParams(-1, -2));
+        HorizontalScrollView zs = scroll(zoomRow);
+        zs.setFillViewport(true);
+        bottom.addView(zs, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout tabs = new LinearLayout(this);
         tabs.setGravity(Gravity.CENTER);
@@ -381,6 +390,11 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         thumb.setBackground(Ui.round(this, 0x33FFFFFF, 0x66FFFFFF, 12));
         thumb.setClipToOutline(true);
         thumb.setOnClickListener(v -> openLast());
+        thumb.setOnLongClickListener(v -> { // ✏️ the last photo in the 📸 studio (build 2)
+            if (lastUri == null || lastVideo) { toast(lastUri == null ? "ఇంకా ఏమీ తీయలేదు" : "స్టూడియో ఫోటోలకి మాత్రమే (వీడియో ఎడిటింగ్ బిల్డ్ 9 లో)"); return true; }
+            StudioActivity.open(this, lastUri, null);
+            return true;
+        });
         shoot.addView(thumb, new LinearLayout.LayoutParams(dp(54), dp(54)));
         View g1 = new View(this);
         shoot.addView(g1, new LinearLayout.LayoutParams(0, 1, 1));
@@ -498,18 +512,43 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
 
     private void zoomButtons() {
         zoomRow.removeAllViews();
+        jz();
         if (cam.isFront()) return;
-        for (float[] l : cam.power.caps.lenses) {
-            final float z = l[0];
-            boolean on = Math.abs(cam.zoom() - z) < 0.05f;
-            addChip(zoomRow, ProShot.trimZoom(z) + "×", on, v -> setZoom(z));
+        float now = cam.total();
+        List<Float> steps = new ArrayList<>();
+        for (float[] l : cam.power.caps.lenses) steps.add(l[0]);
+        float top = cam.power.caps.zoomMax; // (the camera's own top zoom: 10× on his phone)
+        boolean have = false;
+        for (float z : steps) if (Math.abs(z - top) < 0.2f) have = true;
+        if (!have && top >= 1.5f) steps.add(top);
+        int lensCount = steps.size();
+        for (float z : new float[]{30f, 100f}) if (z > top * 1.05f && z <= cam.maxTotal() + 0.01f) steps.add(z); // 🔍 Jarvis zoom (photos)
+        for (int i = 0; i < steps.size(); i++) {
+            final float z = steps.get(i);
+            boolean on = Math.abs(now - z) < Math.max(0.05f, z * 0.02f);
+            addChip(zoomRow, (i >= lensCount ? "🔍" : "") + ProShot.trimZoom(z) + "×", on, v -> setZoom(z));
         }
     }
 
     private void setZoom(float z) {
         cam.setZoom(z);
-        set.zoom = cam.zoom();
+        set.zoom = cam.total();
         zoomButtons();
+    }
+
+    /** 🔍 Jarvis zoom on the screen: the preview made bigger from its middle, the camera told which part shows, a line. */
+    private void jz() {
+        if (cam == null || tex == null) return;
+        float d = cam.digital();
+        tex.setScaleX(d);
+        tex.setScaleY(d);
+        int W = root.getWidth(), tw = tex.getWidth(), th = tex.getHeight(), H = root.getHeight();
+        if (W > 0 && tw > 0 && th > 0) { cam.visX = W / (tw * d); cam.visY = H / (th * d); }
+        if (jzView == null) return;
+        if (d > 1.01f) {
+            jzView.setText("🔍 Jarvis జూమ్ " + ProShot.trimZoom(cam.total()) + "× · కెమెరా " + ProShot.trimZoom(cam.zoom()) + "× దాటాక పెద్దది చేస్తున్నాను (కొంచెం మెత్తగా). ఫోటో: 4 ఫోటోలు కలిపి");
+            jzView.setVisibility(View.VISIBLE);
+        } else jzView.setVisibility(View.GONE);
     }
 
     private void pickExt(int e) {
@@ -602,9 +641,10 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
     private void touch() {
         ScaleGestureDetector sg = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScale(ScaleGestureDetector d) {
-                cam.setZoom(cam.zoom() * d.getScaleFactor());
-                set.zoom = cam.zoom();
-                marks.zoomText = ProShot.trimZoom(cam.zoom()) + "×";
+                cam.setZoom(cam.total() * d.getScaleFactor());
+                set.zoom = cam.total();
+                marks.zoomText = (cam.digital() > 1.01f ? "🔍 " : "") + ProShot.trimZoom(cam.total()) + "×";
+                jz();
                 marks.invalidate();
                 return true;
             }
@@ -647,6 +687,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         if (lp.width != tw || lp.height != th) { lp.width = tw; lp.height = th; lp.gravity = Gravity.CENTER; tex.setLayoutParams(lp); }
         cam.visX = W / (float) tw;
         cam.visY = H / (float) th;
+        jz();
     }
 
     @Override public void onResult(int iso, long exposureNs, float focusD, boolean focused) {
@@ -669,7 +710,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         lastUri = uri;
         lastVideo = video;
         if (th != null) thumb.setImageBitmap(th);
-        savedView.setText("✅ " + (video ? "వీడియో" : "ఫోటో") + " గ్యాలరీలో (DCIM/Jarvis)" + (note == null || note.isEmpty() ? "" : " · " + note));
+        savedView.setText("✅ " + (video ? "వీడియో" : "ఫోటో") + " గ్యాలరీలో (DCIM/Jarvis)" + (note == null || note.isEmpty() ? "" : " · " + note) + (video ? "" : " · ✏️ ఫోటోను నొక్కి పట్టుకుంటే స్టూడియో"));
         savedView.setVisibility(View.VISIBLE);
         ui.removeCallbacks(hideSaved);
         ui.postDelayed(hideSaved, 4500);
@@ -772,16 +813,23 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
     private Bitmap grab(int outW) {
         int W = root.getWidth(), H = root.getHeight(), tw = tex.getWidth(), th = tex.getHeight();
         if (W == 0 || H == 0 || tw == 0 || th == 0) return null;
-        float k = outW / (float) W;
+        float d = cam == null ? 1f : Math.max(1f, cam.digital()); // (🔍 Jarvis zoom: only the middle 1/d of the picture shows)
+        float sw = W / d, sh = H / d;
+        float k = Math.min(outW / sw, 1600f / tw);
         int bw = Math.max(1, Math.round(tw * k)), bh = Math.max(1, Math.round(th * k));
         Bitmap all;
         try { all = tex.getBitmap(bw, bh); } catch (Throwable t) { return null; }
         if (all == null) return null;
-        int x = Math.max(0, Math.round((tw - W) / 2f * k)), y = Math.max(0, Math.round((th - H) / 2f * k));
-        int w = Math.min(bw - x, Math.round(W * k)), h = Math.min(bh - y, Math.round(H * k));
+        int x = Math.max(0, Math.round((tw - sw) / 2f * k)), y = Math.max(0, Math.round((th - sh) / 2f * k));
+        int w = Math.min(bw - x, Math.max(1, Math.round(sw * k))), h = Math.min(bh - y, Math.max(1, Math.round(sh * k)));
         if (w <= 0 || h <= 0) return all;
         Bitmap cut = Bitmap.createBitmap(all, x, y, w, h);
         if (cut != all) all.recycle();
+        if (w < outW * 0.9f) { // (far in: the small middle made outW wide again for the looks)
+            Bitmap big = Bitmap.createScaledBitmap(cut, outW, Math.max(1, Math.round(h * outW / (float) w)), true);
+            if (big != cut) cut.recycle();
+            return big;
+        }
         return cut;
     }
 
@@ -802,7 +850,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         long now = System.currentTimeMillis();
         int scene = auto.feed(k, now);
         boolean[] extOk = cam.isFront() ? new boolean[5] : cam.power.caps.ext;
-        plan = ProShot.plan(scene, k, cam.zoom(), extOk);
+        plan = ProShot.plan(scene, k, cam.total(), extOk);
         if (set.mode != ProShot.MODE_MANUAL) {
             ProShot.Face big = ProShot.biggest(k);
             RectF m = plan.faceMeter && big != null ? new RectF(big.l, big.t, big.r, big.b) : null;
@@ -818,7 +866,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
             }
         }
         autoLine.setText(set.mode == ProShot.MODE_MANUAL ? "🎛️ మాన్యువల్ · " + (marks.camLine == null ? "" : marks.camLine) : plan.line);
-        if (plan.zoomHint > 0 && !cam.isFront() && Math.abs(cam.zoom() - plan.zoomHint) > 0.2f && !cam.recording) {
+        if (plan.zoomHint > 0 && !cam.isFront() && Math.abs(cam.total() - plan.zoomHint) > 0.2f && !cam.recording) {
             zoomHint.setText("🔍 " + ProShot.trimZoom(plan.zoomHint) + "× కి మార్చనా?");
             zoomHint.setVisibility(View.VISIBLE);
         } else zoomHint.setVisibility(View.GONE);
@@ -889,7 +937,12 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
                     say(s.ext >= 0 ? "Samsung " + ProShot.EXT_NAME[s.ext] + " వాడుతున్నాను" : s.mergeNight ? "4 ఫోటోలు కలిపి రాత్రి ఫోటో, కదలకండి" : "3 ఫోటోలు కలిపి HDR, కదలకండి", false);
             }
         }
-        boolean plain = s.ext < 0 && !s.mergeNight && !s.mergeHdr;
+        if (cam.digital() > 1.01f && !cam.isFront()) { // 🔍 Jarvis zoom: 4 frames added, the middle made bigger (no Samsung mode / HDR / RAW)
+            s.digital = cam.digital();
+            s.ext = ProShot.EXT_NONE;
+            s.mergeHdr = false;
+        }
+        boolean plain = s.ext < 0 && !s.mergeNight && !s.mergeHdr && s.digital <= 1.01f;
         s.safety = plain && set.safety;
         s.burst = plain && !s.safety && !manual && plan.burst;
         s.raw = plain && !s.safety && !s.burst && set.raw;
@@ -992,7 +1045,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
                     String name = e.getText().toString().trim();
                     if (name.isEmpty()) return;
                     set.name = name;
-                    set.zoom = cam.zoom();
+                    set.zoom = cam.total();
                     JSONArray a = recipeList();
                     JSONArray out = new JSONArray();
                     out.put(set.toJson());
@@ -1197,6 +1250,8 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         if (cam.recording && has(w, "ఆపు", "stop", "ఆపేయి")) { toggleVideo(); return true; }
         if (has(w, "సెల్ఫీ", "selfie", "ముందు కెమెరా", "front camera")) { if (!cam.isFront()) { cam.switchFacing(); zoomButtons(); } return true; }
         if (has(w, "వెనక కెమెరా", "back camera")) { if (cam.isFront()) { cam.switchFacing(); zoomButtons(); } return true; }
+        w = w.replace("వంద", "100").replace("యాభై", "50").replace("ముప్పై", "30").replace("ఇరవై", "20").replace("పదిహేను", "15").replace("పది", "10")
+                .replace("ఐదు", "5").replace("మూడు", "3").replace("రెండు", "2").replace("ఒకటి", "1");
         java.util.regex.Matcher z = java.util.regex.Pattern.compile("(\\d+(?:\\.\\d)?)\\s*(?:x|×|ఎక్స్|జూమ్)").matcher(w);
         if (has(w, "జూమ్", "zoom") || z.find()) {
             java.util.regex.Matcher n = java.util.regex.Pattern.compile("(\\d+(?:\\.\\d)?)").matcher(w);
