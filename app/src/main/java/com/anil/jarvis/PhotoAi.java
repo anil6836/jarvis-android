@@ -694,14 +694,17 @@ final class PhotoAi {
 
     // ================================================================ 👁️ his brain looks (answers in Telugu)
 
-    static String see(Prefs p, String what, Bitmap pic) throws Exception {
+    static String see(Prefs p, String what, Bitmap pic) throws Exception { return look(p, PhotoAiJobs.seePrompt(what), pic); }
+
+    /** (build 6) His brain looks at one picture with this question (Telugu answer; nobody named). */
+    static String look(Prefs p, String prompt, Bitmap pic) throws Exception {
         if (p.apiKey().isEmpty()) throw new Problem("మీ Jarvis మెదడుకి API key లేదు: ⚙️ లో పెట్టండి.");
         Bitmap s = pic;
         int big = Math.max(pic.getWidth(), pic.getHeight());
         if (big > 1280) { float k = 1280f / big; s = Bitmap.createScaledBitmap(pic, Math.round(pic.getWidth() * k), Math.round(pic.getHeight() * k), true); }
         String b64 = Base64.encodeToString(jpeg(s, 88), Base64.NO_WRAP);
         if (s != pic) s.recycle();
-        return Brain.oneShot(p, PhotoAiJobs.SEE_SYSTEM, PhotoAiJobs.seePrompt(what), b64, false, 900);
+        return Brain.oneShot(p, PhotoAiJobs.SEE_SYSTEM, prompt, b64, false, 900);
     }
 
     // ================================================================ the wire (binary answers too)

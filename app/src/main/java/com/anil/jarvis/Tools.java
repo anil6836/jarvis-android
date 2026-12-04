@@ -1110,6 +1110,16 @@ final class Tools {
                         + "'వెనకాల బ్లర్ చేయి', 'ఫోటోలో ఇది చెరిపేయి', 'మచ్చలు తీసేయి', 'ఫోటో పెద్దది చేయి', 'పాత ఫోటో బాగుచేయి', 'ఈ ఫోటోకి రంగులు పెట్టు'. "
                         + "action: open (default) | passport | signature | collage | print | card | portrait | erase | spot | touch | big | ai. It does NOT edit IDs / certificates / bills.",
                 schema(new String[][]{{"action", "string", "open | passport | signature | collage | print | card | portrait | erase | spot | touch | big | ai"}}, "action")));
+        DEFS.add(new Def("dress_advisor",
+                "👔 Jarvis డ్రెస్ సలహా (phone only): his wardrobe in Jarvis (one photo per shirt / T-shirt / pant / jeans / shoes / belt / watch; colour and "
+                        + "pattern read on the phone), what to wear today (occasion + weather; not worn this week; not waiting to be washed), which shirt with which "
+                        + "pant and the shoes / belt / watch, what to buy next (advice only: Jarvis never buys or pays), colours that suit him (from a selfie, on the "
+                        + "phone) — all free — and, only on his tap with the cost first: a mark for his mirror selfie, try-on with his own photo, hair / beard looks. "
+                        + "Use for 'ఈ రోజు ఏం వేసుకోవాలి?', 'ఈ చొక్కాకి ఏ ప్యాంటు?', 'డ్రెస్ సలహా', 'నా అల్మారా', 'ఏ రంగులు నాకు నప్పుతాయి?', 'ఏం బట్టలు కొనాలి?', "
+                        + "'ఈ డ్రెస్ ఎలా ఉంది?', 'హెయిర్‌కట్ ఎలా ఉంటుంది?'. action: open (default) | today | wardrobe | pairs | mirror | tryon | colours | hair | buy; "
+                        + "occasion (today only): casual | office | function | wedding | travel | ride.",
+                schema(new String[][]{{"action", "string", "open | today | wardrobe | pairs | mirror | tryon | colours | hair | buy"},
+                        {"occasion", "string", "casual | office | function | wedding | travel | ride"}}, "action")));
         DEFS.add(new Def("look_at_screen",
                 "Look at what is on Anil's phone screen (the app he was using when he called Jarvis) and answer a question about it, e.g. 'what is on my screen', 'what should I reply to this message', 'explain this'.",
                 schema(new String[][]{{"question", "string", "What Anil wants to know about the screen"}}, "question")));
@@ -1395,6 +1405,7 @@ final class Tools {
             case "jarvis_camera": return "Jarvis కెమెరా…";
             case "photo_camera": return "📸 ప్రో కెమెరా…";
             case "photo_studio": return "🖼️ ఫోటో స్టూడియో…";
+            case "dress_advisor": return "👔 డ్రెస్ సలహా…";
             case "look_through_camera": return "కెమెరాతో చూస్తున్నాను…";
             case "add_mission": return "మిషన్ జోడిస్తున్నాను…";
             default: return "పని చేస్తున్నాను…";
@@ -1739,6 +1750,7 @@ final class Tools {
                 case "jarvis_camera": return jarvisCamera(a);
                 case "photo_camera": return photoCamera(a);
                 case "photo_studio": return photoStudio(a);
+                case "dress_advisor": return dressAdvisor(a);
                 case "voice_mode": return VoiceSwitch.apply(prefs, a.optString("mode")).toString();
                 case "save_memory": {
                     JSONObject m = store.addMemory(a.optString("text"));
@@ -8493,6 +8505,39 @@ final class Tools {
                 : action.startsWith("touch") ? "touch" : action.startsWith("big") || action.startsWith("up") ? "big" : action.startsWith("ai") ? "ai" : null);
         return ok().put("opened", action.startsWith("pass") ? "passport photo" : action.startsWith("sign") ? "signature cleaner" : "photo studio")
                 .put("next", "Say one short Telugu line only (e.g. 'స్టూడియో రెడీ, ఫోటో ఎంచుకోండి'); the studio itself hears his next words like 'వెలుగు పెంచు', 'సేవ్'.").toString();
+    }
+
+    /** 👔 (camera + studio build 6): opens the dress advisor; "today" / "buy" also give the answer to say. Jarvis never buys or pays. */
+    private String dressAdvisor(JSONObject a) throws Exception {
+        if (!Workshop.here(act())) return err("phone_only", "The dress advisor is on his phone only. Say so in one line.");
+        String x = a.optString("action", "open").trim().toLowerCase(Locale.ROOT);
+        String section = x.startsWith("today") || x.startsWith("what") || x.startsWith("wear") ? "today" : x.startsWith("pair") || x.startsWith("match") ? "pairs"
+                : x.startsWith("mirror") || x.startsWith("rate") || x.startsWith("selfie") ? "mirror" : x.startsWith("try") ? "tryon"
+                : x.startsWith("colo") ? "colours" : x.startsWith("hair") || x.startsWith("beard") ? "hair" : x.startsWith("buy") || x.startsWith("shop") ? "buy" : "wardrobe";
+        List<DressSense.Item> all = Wardrobe.all(act());
+        JSONObject out = ok().put("opened", section).put("items_in_wardrobe", all.size());
+        if (section.equals("today")) {
+            String occ = a.optString("occasion", "casual").trim().toLowerCase(Locale.ROOT), o2 = "casual";
+            for (String[] o : DressSense.OCCASIONS) if (occ.startsWith(o[0].substring(0, 3))) o2 = o[0];
+            JSONArray l = new JSONArray();
+            for (DressSense.Outfit o : DressSense.today(all, o2, null, System.currentTimeMillis(), Wardrobe.palette(prefs), 3)) {
+                StringBuilder b = new StringBuilder(o.top.label() + " + " + o.bottom.label());
+                if (o.shoe != null) b.append(" + ").append(o.shoe.label());
+                if (!o.ok.isEmpty()) b.append(" — ").append(o.ok.get(0));
+                if (!o.warn.isEmpty()) b.append(" (⚠️ ").append(o.warn.get(0)).append(")");
+                l.put(b.toString());
+            }
+            out.put("occasion", o2).put("outfits", l);
+            if (l.length() == 0) out.put("note", all.isEmpty() ? "His wardrobe in Jarvis is empty: he adds one photo per cloth in 👕 నా అల్మారా." : "Every shirt was worn this week or waits to be washed (🧺).");
+        } else if (section.equals("buy")) {
+            JSONArray l = new JSONArray();
+            for (String[] b : DressSense.buyNext(all)) l.put(b[0] + " — " + b[1]);
+            out.put("buy_next", l).put("rule", "Advice only: Jarvis never buys or pays.");
+        }
+        if (unlocked()) DressActivity.open(act(), section);
+        else out.put("screen", "not opened: the phone is locked");
+        return out.put("next", "One or two short Telugu lines: say the first outfit / item in simple words (no weather was checked here: the screen checks it). "
+                + "Never comment on his body, face or skin.").toString();
     }
 
     private String itemPlace(JSONObject a) throws Exception {

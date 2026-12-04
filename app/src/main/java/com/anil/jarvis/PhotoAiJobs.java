@@ -67,8 +67,14 @@ final class PhotoAiJobs {
             new Job("group", "👨‍👩‍👦 గుంపు ఫోటో: అందరూ బాగున్నది", MULTI, "ఒకే నిమిషంలో తీసిన 2–5 ఫోటోల నుంచి అందరి కళ్ళు తెరిచి, నవ్వుతూ ఉన్న ఒక్క ఫోటో (అవే మనుషులు).", null, false),
             new Job("score", "👁️ ఫోటోకి మార్కు", SEE, "మీ Jarvis మెదడు ఫోటో చూసి 10 కి మార్కు, ఏది బాగుంది, ఏది మార్చాలి చెబుతుంది.", null, false)};
 
+    /** 👔 (build 6) the dress advisor's picture-AI jobs (not in the studio's list). */
+    static final Job[] DRESS = {
+            new Job("tryon", "🧍 వేసుకుని చూడు", MULTI, "మీ ఫోటో + మీ అల్మారాలోని బట్టలు: అవి వేసుకుంటే ఎలా ఉంటుందో (బొమ్మ AI, మీ టచ్‌తో).", null, false),
+            new Job("hair", "✂️ హెయిర్ / గడ్డం", EDIT, "మీ సెల్ఫీ మీద వేరే హెయిర్ కట్ / గడ్డం ఎలా ఉంటుందో (బొమ్మ AI, మీ టచ్‌తో).", DressSense.HAIR, false)};
+
     static Job job(String id) {
         for (Job j : JOBS) if (j.id.equals(id)) return j;
+        for (Job j : DRESS) if (j.id.equals(id)) return j;
         return null;
     }
 
@@ -137,6 +143,10 @@ final class PhotoAiJobs {
                 return "Turn this photo into a beautiful background for " + option(j, option)[2] + " poster: keep the people and the main "
                         + "subject exactly as they are, add a tasteful decorative setting around them (flowers, lights, soft patterns), and leave "
                         + "clear empty space at the top and at the bottom for text that will be added later." + RULES;
+            case "tryon":
+                return DressSense.tryOnPrompt(Math.max(1, parseInt(option, 1)));
+            case "hair":
+                return DressSense.hairPrompt(option);
             case "group":
                 return "These photos were taken within the same minute, of the same people in the same place. Make one photo, based on the "
                         + "first one, where every person looks their best: eyes open, looking at the camera, natural smiles, using each person's own "
@@ -162,6 +172,8 @@ final class PhotoAiJobs {
             return "లేని మనిషిని ఫోటోలో పెట్టను (ఎవరూ అక్కడ లేనట్టు / ఉన్నట్టు చూపించను).";
         return null;
     }
+
+    static int parseInt(String s, int dflt) { try { return Integer.parseInt(s.trim()); } catch (Exception e) { return dflt; } }
 
     static boolean has(String w, String... any) {
         for (String a : any) if (w.contains(a)) return true;

@@ -597,6 +597,11 @@
             android:taskAffinity="com.anil.jarvis.procam"
             android:screenOrientation="portrait" />
         <activity
+            android:name=".DressActivity"
+            android:exported="false"
+            android:label="Jarvis డ్రెస్ సలహా"
+            android:screenOrientation="portrait" />
+        <activity
             android:name=".PassportActivity"
             android:exported="false"
             android:label="Jarvis పాస్‌పోర్ట్ ఫోటో"
