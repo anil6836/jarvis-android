@@ -191,7 +191,7 @@ final class Workshop {
         e.putString("month", m)
                 .putFloat("spent", (same ? s.getFloat("spent", 0) : 0) + (float) Math.max(0, rupees))
                 .putInt("builds", (same ? s.getInt("builds", 0) : 0) + (aBuild ? 1 : 0));
-        if (!same) e.putFloat("g_spent", 0).putInt("g_builds", 0).putFloat("c_spent", 0).putInt("c_builds", 0).putFloat("a_spent", 0).putInt("a_builds", 0).putFloat("b_spent", 0).putInt("b_builds", 0).putFloat("p_spent", 0).putInt("p_builds", 0).putFloat("l_spent", 0).putInt("l_builds", 0); // (🎮 / ⚡ / 📱 / 📚 / 🔌 / 💻 their shares start again too)
+        if (!same) e.putFloat("g_spent", 0).putInt("g_builds", 0).putFloat("c_spent", 0).putInt("c_builds", 0).putFloat("a_spent", 0).putInt("a_builds", 0).putFloat("b_spent", 0).putInt("b_builds", 0).putFloat("p_spent", 0).putInt("p_builds", 0).putFloat("l_spent", 0).putInt("l_builds", 0).putFloat("s_spent", 0).putInt("s_builds", 0); // (🎮 / ⚡ / 📱 / 📚 / 🔌 / 💻 / 📸 their shares start again too)
         e.apply();
     }
 
@@ -209,6 +209,19 @@ final class Workshop {
 
     /** 🔌 A PCB studio idea / change / check help (same monthly spend and limit), kept apart for the split line. */
     static synchronized void spendPcb(Context c, double rupees, boolean aBoard) { share(c, "p", rupees, aBoard); }
+
+    /** 📸 (camera + studio build 5) A photo studio picture-AI job / 👁️ look (same monthly spend and limit), kept apart for the split line. */
+    static synchronized void spendStudio(Context c, double rupees, boolean aJob) { share(c, "s", rupees, aJob); }
+
+    static synchronized double studioSpent(Context c) {
+        SharedPreferences s = sp(c);
+        return month().equals(s.getString("month", "")) ? s.getFloat("s_spent", 0) : 0;
+    }
+
+    static synchronized int studioJobs(Context c) {
+        SharedPreferences s = sp(c);
+        return month().equals(s.getString("month", "")) ? s.getInt("s_builds", 0) : 0;
+    }
 
     /** 💻 (3.3C) A studio AI job done on the laptop with the laptop's own keys (PcMoney): in the same monthly spend and limit. */
     static synchronized void spendLaptop(Context c, double rupees, boolean aThing) { share(c, "l", rupees, aThing); }
@@ -252,7 +265,7 @@ final class Workshop {
                 .putFloat("spent", (same ? s.getFloat("spent", 0) : 0) + r)
                 .putInt("builds", same ? s.getInt("builds", 0) : 0);
         if (!same) e.putFloat("g_spent", 0).putInt("g_builds", 0).putFloat("c_spent", 0).putInt("c_builds", 0).putFloat("a_spent", 0).putInt("a_builds", 0).putFloat("b_spent", 0).putInt("b_builds", 0)
-                .putFloat("p_spent", 0).putInt("p_builds", 0).putFloat("l_spent", 0).putInt("l_builds", 0);
+                .putFloat("p_spent", 0).putInt("p_builds", 0).putFloat("l_spent", 0).putInt("l_builds", 0).putFloat("s_spent", 0).putInt("s_builds", 0);
         e.putFloat(k + "_spent", (same ? s.getFloat(k + "_spent", 0) : 0) + r)
                 .putInt(k + "_builds", (same ? s.getInt(k + "_builds", 0) : 0) + (one ? 1 : 0))
                 .apply();
@@ -305,19 +318,20 @@ final class Workshop {
 
     /** "ఈ నెల ₹156 వాడింది / హద్దు ₹300 · 2 బొమ్మలు" */
     static String spendLine(Context c, Prefs p) {
-        int n = builds(c), g = games(c), b = labs(c), a = apps(c), k = bookJobs(c), q = pcbs(c);
-        double all = spent(c), gs = gamesSpent(c), cs = labSpent(c), as = appsSpent(c), bs = booksSpent(c), ps = pcbSpent(c), ls = laptopSpent(c);
+        int n = builds(c), g = games(c), b = labs(c), a = apps(c), k = bookJobs(c), q = pcbs(c), sj = studioJobs(c);
+        double all = spent(c), gs = gamesSpent(c), cs = labSpent(c), as = appsSpent(c), bs = booksSpent(c), ps = pcbSpent(c), ls = laptopSpent(c), ss = studioSpent(c);
         String head = "ఈ నెల " + money(all) + " వాడింది / హద్దు ₹" + p.workshopLimit() + " · ";
-        boolean games = g > 0 || gs > 0, lab = b > 0 || cs > 0, apps = a > 0 || as > 0, books = k > 0 || bs > 0, pcb = q > 0 || ps > 0, lap = ls > 0 || laptops(c) > 0;
-        if (!games && !lab && !apps && !books && !pcb && !lap) return head + n + (n == 1 ? " బొమ్మ" : " బొమ్మలు");
-        // (🎮 games, ⚡ the circuit lab, 📱 the app studio, 📚 the library and 💻 the laptop share the same limit: each one's part shown)
-        return head + "🛠️ " + money(Math.max(0, all - gs - cs - as - bs - ps - ls)) + " · " + n + (n == 1 ? " బొమ్మ" : " బొమ్మలు")
+        boolean games = g > 0 || gs > 0, lab = b > 0 || cs > 0, apps = a > 0 || as > 0, books = k > 0 || bs > 0, pcb = q > 0 || ps > 0, lap = ls > 0 || laptops(c) > 0, studio = sj > 0 || ss > 0;
+        if (!games && !lab && !apps && !books && !pcb && !lap && !studio) return head + n + (n == 1 ? " బొమ్మ" : " బొమ్మలు");
+        // (🎮 games, ⚡ the circuit lab, 📱 the app studio, 📚 the library, 💻 the laptop and 📸 the photo studio share the same limit: each one's part shown)
+        return head + "🛠️ " + money(Math.max(0, all - gs - cs - as - bs - ps - ls - ss)) + " · " + n + (n == 1 ? " బొమ్మ" : " బొమ్మలు")
                 + (games ? " · 🎮 " + money(gs) + " · " + g + (g == 1 ? " గేమ్" : " గేమ్స్") : "")
                 + (lab ? " · ⚡ " + money(cs) + " · " + b + (b == 1 ? " బోర్డ్" : " బోర్డులు") : "")
                 + (apps ? " · 📱 " + money(as) + " · " + a + (a == 1 ? " యాప్" : " యాప్‌లు") : "")
                 + (books ? " · 📚 " + money(bs) : "")
                 + (pcb ? " · 🔌 " + money(ps) + " · " + q + " PCB" : "")
-                + (lap ? " · 💻 ల్యాప్‌టాప్ " + money(ls) : "");
+                + (lap ? " · 💻 ల్యాప్‌టాప్ " + money(ls) : "")
+                + (studio ? " · 📸 " + money(ss) + " · " + sj + " ఫోటో పనులు" : "");
     }
 
     // ================================================================ the part stream

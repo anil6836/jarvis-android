@@ -67,6 +67,8 @@ final class ProSmart {
         float shake();
         float still();
         void redraw();
+        /** (build 5) What the screen shows now, about w wide (null when not ready). */
+        Bitmap frame(int w);
     }
 
     static final int REQ_REF = 71;
@@ -212,6 +214,8 @@ final class ProSmart {
         items.add("🖼️ ఈ ఫోటో లాగా తీయి (గ్యాలరీ నుంచి)"); acts.add(this::pickRef);
         items.add("📁 నా రెఫరెన్స్‌లు"); acts.add(this::myRefs);
         items.add("🗂️ ఇప్పటి వెలుగుకి ఏ రెఫరెన్స్?"); acts.add(this::chooseRef);
+        items.add("🤖 AI: ఈ చోట ఎలా తీయాలి? (మెదడు, ఖర్చుతో)"); acts.add(() -> aiLook("coach", h.frame(1280)));
+        if (ref != null && refPic != null) { items.add("🤖 AI: ఈ రెఫరెన్స్ ఎలా తీయాలి? (రెసిపీ)"); acts.add(() -> aiLook("recipe", refPic)); }
         items.add((director ? "✓ " : "") + "🧑‍🎤 డైరెక్టర్ మోడ్ (స్టాండ్ మీద ఫోన్)"); acts.add(this::toggleDirector);
         items.add((helper ? "✓ " : "") + "🗣️ ఫ్రెండ్ మోడ్ (వేరేవాళ్ళు తీస్తుంటే)"); acts.add(this::toggleHelper);
         items.add((bike ? "✓ " : "") + "🏍️ బైక్ షూట్ మోడ్"); acts.add(this::bikeMode);
@@ -233,6 +237,61 @@ final class ProSmart {
         if (hadRef && resetSettings) { ProShot.Settings s = h.set(); s.ev = 0; s.kelvin = 0; s.shutterNs = 0; h.applySet(); }
         showBar();
         h.redraw();
+    }
+
+    // ================================================================ 🤖 (build 5) his brain looks: this place / a reference / which reference
+
+    /** Cost first, his tap; one picture to his own brain model; the answer in Telugu (nobody is named). */
+    private void aiLook(String what, Bitmap pic) {
+        if (pic == null) { h.toast("బొమ్మ ఇంకా రాలేదు, ఒక క్షణం ఆగి మళ్ళీ"); return; }
+        Prefs p = h.prefs();
+        String over = Workshop.overLimit(a, p);
+        if (over != null) { new AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setMessage(over).setPositiveButton("సరే", null).show(); return; }
+        double est = PhotoAi.estimate(a, p, "", PhotoAiJobs.job("score"), 0, 0, 1);
+        String title = what.equals("coach") ? "🤖 ఈ చోట ఎలా తీయాలి?" : what.equals("recipe") ? "🤖 ఈ ఫోటో ఎలా తీయాలి?" : "🤖 ఏ రెఫరెన్స్ సరిపోతుంది?";
+        new AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle(title)
+                .setMessage("మీ Jarvis మెదడు (" + p.model() + ") ఈ బొమ్మ చూసి తెలుగులో చెబుతుంది.\nఖర్చు: సుమారు " + PhotoAiJobs.rupees(est)
+                        + " (వర్క్‌షాప్ నెల హద్దులో 📸)\nఈ ఒక్క బొమ్మ మీ మెదడు AI కి మాత్రమే వెళ్తుంది; ఎవరి పేరూ చెప్పదు.")
+                .setPositiveButton("▶️ అడుగు", (d, w) -> {
+                    h.toast("🤖 చూస్తోంది…");
+                    work.execute(() -> {
+                        try {
+                            String said = PhotoAi.see(p, what, pic);
+                            Workshop.spendStudio(a, Math.max(0, est), true);
+                            ui.post(() -> { if (!a.isFinishing()) new AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle(title).setMessage(said).setPositiveButton("సరే", null).show(); });
+                        } catch (Exception e) {
+                            ui.post(() -> { if (!a.isFinishing()) new AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle("🤖 జవాబు రాలేదు").setMessage(PhotoAi.why(e)).setPositiveButton("సరే", null).show(); });
+                        }
+                    });
+                }).setNegativeButton("వద్దు", null).show();
+    }
+
+    /** 🗂️ → 🤖: the screen now (0) beside the top references (1–3) in one picture, numbered. */
+    private void aiChoose(List<File> refs) {
+        Bitmap now = h.frame(640);
+        if (now == null) { h.toast("బొమ్మ ఇంకా రాలేదు"); return; }
+        int cell = 512;
+        Bitmap all = Bitmap.createBitmap(cell * 2, cell * 2, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(all);
+        c.drawColor(Color.BLACK);
+        Paint num = new Paint(Paint.ANTI_ALIAS_FLAG);
+        num.setColor(Color.YELLOW);
+        num.setTextSize(64);
+        num.setFakeBoldText(true);
+        num.setShadowLayer(6, 0, 0, Color.BLACK);
+        for (int i = 0; i < 4; i++) {
+            Bitmap b = i == 0 ? now : (i - 1 < refs.size() ? BitmapFactory.decodeFile(refs.get(i - 1).getAbsolutePath()) : null);
+            RectF box = new RectF((i % 2) * cell, (i / 2) * cell, (i % 2) * cell + cell, (i / 2) * cell + cell);
+            if (b != null) {
+                float k = Math.min(cell / (float) b.getWidth(), cell / (float) b.getHeight());
+                float w = b.getWidth() * k, hh = b.getHeight() * k;
+                c.drawBitmap(b, null, new RectF(box.centerX() - w / 2, box.centerY() - hh / 2, box.centerX() + w / 2, box.centerY() + hh / 2), new Paint(Paint.FILTER_BITMAP_FLAG));
+                if (b != now) b.recycle();
+            }
+            c.drawText(String.valueOf(i), box.left + 18, box.top + 70, num);
+        }
+        now.recycle();
+        aiLook("choose", all);
     }
 
     // ================================================================ 🧍 poses
@@ -622,8 +681,11 @@ final class ProSmart {
                     for (String s : p.warn) b.append("\n   ⚠️ ").append(s);
                     items[i] = b.toString();
                 }
+                List<File> top = new ArrayList<>();
+                for (int i = 0; i < n; i++) top.add(new File(refDir(), ids.get(picks.get(i).index).split("\\|")[0] + ".jpg"));
                 new AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle("🗂️ ఇప్పటి వెలుగుకి బాగా సరిపోయేవి")
                         .setItems(items, (d, i) -> useRef(Uri.fromFile(new File(refDir(), ids.get(picks.get(i).index).split("\\|")[0] + ".jpg")), false))
+                        .setNeutralButton("🤖 AI అభిప్రాయం", (d, w) -> aiChoose(top))
                         .setNegativeButton("మూసేయి", null).show();
             });
         });

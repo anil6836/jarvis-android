@@ -490,14 +490,15 @@ final class StudioRender {
         return o;
     }
 
-    /** A studio copy that had 😊 touch-up (its note is in the first bytes). */
+    /** A studio copy that had 😊 touch-up or was made by 🖼️ picture AI (its note is in the first bytes). */
     static boolean touched(Context c, Uri u) {
         try (InputStream in = c.getContentResolver().openInputStream(u)) {
             if (in == null) return false;
             byte[] b = new byte[4096];
             int n = 0, k;
             while (n < b.length && (k = in.read(b, n, b.length - n)) > 0) n += k;
-            return new String(b, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1).contains(TOUCH_MARK);
+            String head = new String(b, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1);
+            return head.contains(TOUCH_MARK) || head.contains(PhotoAi.AI_MARK);
         } catch (Exception e) { return false; }
     }
 

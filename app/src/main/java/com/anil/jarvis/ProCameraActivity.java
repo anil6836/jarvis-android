@@ -1269,6 +1269,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
             @Override public float shake() { return shake; }
             @Override public float still() { return still; }
             @Override public void redraw() { marks.invalidate(); }
+            @Override public Bitmap frame(int w) { return grab(w); }
         };
     }
 

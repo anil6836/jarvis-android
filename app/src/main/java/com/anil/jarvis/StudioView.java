@@ -57,6 +57,9 @@ final class StudioView extends View {
     private final List<float[]> stroke = new ArrayList<>();
     private boolean painting, zooming;
     private float zoom = 1, panX, panY, zSpan, zZoom, zU, zV;
+    // 🖼️ (build 5) strokes that stay on the picture until the AI runs: {r (share of the width), x0, y0, x1, y1…}
+    private List<float[]> marks = new ArrayList<>();
+    private String leftLabel = "ముందు", rightLabel = "తర్వాత";
     private final Paint img = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG), dim = new Paint(), txt = new Paint(Paint.ANTI_ALIAS_FLAG), dash = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float dp;
@@ -89,6 +92,10 @@ final class StudioView extends View {
         if (m != EDIT) selected = -1;
         invalidate();
     }
+    /** 🖼️ Strokes kept on the picture (painting mode). */
+    void marks(List<float[]> m) { marks = m == null ? new ArrayList<>() : m; invalidate(); }
+    /** The before / after words (⚖️ A / B when two AIs are compared). */
+    void labels(String left, String right) { leftLabel = left; rightLabel = right; invalidate(); }
     /** The brush radius on the screen (pixels). */
     void brush(float px) { brushPx = Math.max(2, px); invalidate(); }
     int mode() { return mode; }
@@ -128,9 +135,9 @@ final class StudioView extends View {
             knob.setColor(Color.WHITE);
             c.drawCircle(x, shown.centerY(), 14 * dp, knob);
             txt.setTextAlign(Paint.Align.LEFT);
-            c.drawText("ముందు", shown.left + 8 * dp, shown.top + 22 * dp, txt);
+            c.drawText(leftLabel, shown.left + 8 * dp, shown.top + 22 * dp, txt);
             txt.setTextAlign(Paint.Align.RIGHT);
-            c.drawText("తర్వాత", shown.right - 8 * dp, shown.top + 22 * dp, txt);
+            c.drawText(rightLabel, shown.right - 8 * dp, shown.top + 22 * dp, txt);
             txt.setTextAlign(Paint.Align.LEFT);
             return;
         }
@@ -144,6 +151,25 @@ final class StudioView extends View {
                 else c.drawRect(r, dash);
             }
             if (drawing != null) c.drawRect(toScreen(drawing), line);
+        }
+        if (mode == PAINT && !marks.isEmpty()) {
+            Paint mp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            mp.setColor(0x77FF3B5C);
+            mp.setStyle(Paint.Style.STROKE);
+            mp.setStrokeCap(Paint.Cap.ROUND);
+            mp.setStrokeJoin(Paint.Join.ROUND);
+            for (float[] m : marks) {
+                if (m.length < 3) continue;
+                float r = m[0] * shown.width();
+                if (m.length < 5) { Paint dot = new Paint(mp); dot.setStyle(Paint.Style.FILL); c.drawCircle(shown.left + m[1] * shown.width(), shown.top + m[2] * shown.height(), r, dot); continue; }
+                mp.setStrokeWidth(2 * r);
+                Path path = new Path();
+                for (int i = 1; i + 1 < m.length; i += 2) {
+                    float sx = shown.left + m[i] * shown.width(), sy = shown.top + m[i + 1] * shown.height();
+                    if (i == 1) path.moveTo(sx, sy); else path.lineTo(sx, sy);
+                }
+                c.drawPath(path, mp);
+            }
         }
         if (mode == PAINT && !stroke.isEmpty()) {
             Paint sp = new Paint(Paint.ANTI_ALIAS_FLAG);

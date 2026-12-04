@@ -82,6 +82,7 @@ public class SettingsActivity extends Activity {
     private EditText sarvamKey, geminiTtsModel, sarvamTtsModel, sarvamEarsModel;
     /** 🔓 the free brain (Venice.ai): its own key and model. */
     private EditText veniceKey, veniceModel;
+    private EditText falKey, stabilityKey; // 📸 (build 5) the photo studio's extra picture-AI companies
     private RadioGroup voiceProv;
     private String geminiVoiceChoice, sarvamVoiceChoice;
     private TextView geminiVoiceLabel, sarvamVoiceLabel, geminiInfo, sarvamInfo;
@@ -604,6 +605,14 @@ public class SettingsActivity extends Activity {
         note("బొమ్మలు గీసే మోడల్ పేరు మాత్రమే: OpenAI అయితే gpt-image… , Gemini అయితే పేరులో image ఉన్నది. Claude బొమ్మలు గీయదు. "
                 + "🖼️ స్టూడియో / 🏠 మినియేచర్ ఫోటో ఒక్కోటి సుమారు ₹1–15 (మోడల్‌ని బట్టి), వర్క్‌షాప్ నెల ఖర్చులో, హద్దులో కలుస్తుంది. "
                 + "📸 ఫోటో, 🖨️ ప్రింట్ ఫైల్ (STL), 🔍 ఒక్కటే, 🩻 ఎక్స్-రే, 🔪 లోపల, 📏 కొలతలు, 🎬 తయారీ, 📱 వంచు: AI అవసరం లేదు, ₹0.");
+        // 📸 (camera + studio build 5) the photo studio's picture AI: each job's AI is picked in the studio (🖼️ AI పనులు); two more companies' keys here
+        note("📸 ఫోటో స్టూడియో AI (🖼️ AI పనులు): పాత ఫోటో బాగుచేయడం, బ్లర్, 4×, రంగులు, మాటలతో మార్పు, పెద్దవి చెరపడం, ఆకాశం, వెలుగు, అంచులు, శైలులు, అమ్మకానికి ఫోటో, "
+                + "పోస్టర్ నేపథ్యం, గుంపు ఫోటో. ప్రతి పనికి AI ని మీరే స్టూడియోలో ఎంచుకుంటారు (పెట్టెలు ఖాళీగా మొదలవుతాయి; ఖాళీ అయితే పైన 🖼️ స్టూడియో ఫోటో AI). "
+                + "OpenAI / Gemini / Venice కీలు పైనవే. ఖర్చు ముందే చూపిస్తుంది, మీరు నొక్కితేనే; ఇదే వర్క్‌షాప్ నెల హద్దులో 📸 గా కనిపిస్తుంది.");
+        falKey = field("fal.ai API key (📸 ఫోటో AI లు: చాలా మోడల్స్ ఒకే key తో)", prefs.sp.getString("fal_key", ""), true);
+        link("fal.ai key ఇక్కడ తీసుకోండి", "https://fal.ai/dashboard/keys");
+        stabilityKey = field("Stability AI API key (📸 చెరుపు / అంచులు / ఆకాశం / 4×)", prefs.sp.getString("stability_key", ""), true);
+        link("Stability AI key ఇక్కడ తీసుకోండి", "https://platform.stability.ai/account/keys");
         TextView wsOpen = Ui.text(this, "🛠️ వర్క్‌షాప్ తెరువు →", 15, accent);
         wsOpen.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
         wsOpen.setOnClickListener(v -> { autosave(); WorkshopActivity.open(this, null, null, false); });
@@ -2552,6 +2561,8 @@ public class SettingsActivity extends Activity {
         e.putString("sarvam_key", sarvamKey.getText().toString().trim());
         e.putString("venice_key", veniceKey.getText().toString().trim());
         e.putString("venice_model", veniceModel.getText().toString().trim());
+        if (falKey != null) e.putString("fal_key", falKey.getText().toString().trim());
+        if (stabilityKey != null) e.putString("stability_key", stabilityKey.getText().toString().trim());
         if (mapsKey != null) e.putString("maps_key", mapsKey.getText().toString().trim());
         e.putString("openai_model", openAiModel.getText().toString().trim());
         e.putString("code_model", codeModel.getText().toString().trim());

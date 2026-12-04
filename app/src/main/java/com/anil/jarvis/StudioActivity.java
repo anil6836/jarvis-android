@@ -58,10 +58,13 @@ import java.util.concurrent.Executors;
  * Build 4 (📱 on-phone AI, ₹0, nothing leaves the phone): 🌫️ portrait blur after the shot, 🧽 erase small things by
  * finger, 🩹 spots / scratches, 🔍 the save made bigger (up to 2×), 🧠 advice when a photo opens (one-tap fixes),
  * 😊 a light, natural touch-up (never for 🪪 passport photos: such copies are refused there), 🎞️ 3D photo.
+ * Build 5 (🖼️ picture AI, paid, his tap): repair, blur fix, 4×, colour, change by words, big erase, sky, light, edges,
+ * styles, product photo, poster background, group best moment, 👁️ a mark — the AI / model per job is his pick (cost
+ * first; voice waits 3 s with ✋ వద్దు), ⚖️ two AIs side by side, the result kept as a new copy (marked: never for 🪪).
  */
 public class StudioActivity extends Activity implements StudioView.Listener {
     static final String EXTRA_URI = "uri", EXTRA_TOOL = "tool";
-    private static final int REQ_PICK = 31, REQ_MANY = 32, REQ_BG = 33, REQ_PERM = 34;
+    private static final int REQ_PICK = 31, REQ_MANY = 32, REQ_BG = 33, REQ_PERM = 34, REQ_GROUP = 35;
     private static final String K_FAVS = "studio_favs", K_MINE = "studio_mylooks", K_ADVICE = "studio_advice";
 
     /** Open the studio (u = a photo to edit, or null for its home); tool = "passport" / "print" / "collage" / "card" / "sign" / … */
@@ -104,6 +107,21 @@ public class StudioActivity extends Activity implements StudioView.Listener {
     private int brushSize = 1;
     private String pointFor = "bg";
     private int[] origSize = {0, 0};
+
+    // 🖼️ build 5: picture AI
+    private String aiJob = "repair", aiOption = "", aiWords = "";
+    private final List<float[]> aiStrokes = new ArrayList<>(); // {r (share of the shown width), x0, y0, x1, y1…}
+    private final List<Uri> aiGroup = new ArrayList<>();
+    private AiOut aiA, aiB;
+    private Bitmap aiBefore;
+    private Runnable paidGo;
+
+    private static final class AiOut {
+        byte[] bytes;
+        Bitmap shown;
+        String id;
+        double rupees;
+    }
 
     // collage
     private final List<Uri> collageUris = new ArrayList<>();
@@ -193,6 +211,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
 
     @Override public void onBackPressed() {
         if (tool.equals("point")) { tool(pointFor.equals("portrait") ? "portrait" : "bg"); return; }
+        if (tool.equals("ai")) { if (aiA != null) aiDiscard(); else tool("fix"); return; }
         if (tool.equals("crop") || tool.equals("hide") || tool.equals("compare") || tool.equals("erase") || tool.equals("spot")) { tool("fix"); return; }
         if (collage) { collage = false; showHome(); return; }
         if (uri != null) {
@@ -376,7 +395,8 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         g.setColumnCount(2);
         String[][] tiles = {{"🪪", "పాస్‌పోర్ట్ / ఫారమ్ ఫోటో", "passport"}, {"🖨️", "ప్రింట్ (అసలు సైజు)", "print"}, {"🧩", "కొలాజ్ (2–9 ఫోటోలు)", "collage"},
                 {"🎉", "శుభాకాంక్షల కార్డు", "card"}, {"🧍", "నేపథ్యం మార్చు", "bg"}, {"🙈", "ముఖం / నంబర్ దాచు", "hide"}, {"✍️", "సంతకం క్లీనర్", "sign"}, {"🎨", "లుక్స్ (రంగుల శైలి)", "looks"},
-                {"🌫️", "పోర్ట్రెయిట్ బ్లర్", "portrait"}, {"🧽", "చిన్న వస్తువు చెరుపు", "erase"}, {"🩹", "మచ్చలు / గీతలు", "spot"}, {"🔍", "2× పెద్దది", "big"}};
+                {"🌫️", "పోర్ట్రెయిట్ బ్లర్", "portrait"}, {"🧽", "చిన్న వస్తువు చెరుపు", "erase"}, {"🩹", "మచ్చలు / గీతలు", "spot"}, {"🔍", "2× పెద్దది", "big"},
+                {"🖼️", "AI పనులు (పాత ఫోటో, రంగులు…)", "ai"}, {"👨‍👩‍👦", "గుంపు ఫోటో: అందరూ బాగున్నది", "ai_group"}};
         int W = (getResources().getDisplayMetrics().widthPixels - dp(28 + 12)) / 2;
         for (String[] t : tiles) {
             LinearLayout tile = new LinearLayout(this);
@@ -418,6 +438,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
             case "passport": PassportActivity.open(this, null, false); break;
             case "sign": PassportActivity.open(this, null, true); break;
             case "collage": pickMany(); break;
+            case "ai_group": aiJob = "group"; pendingTool = "ai"; pick(); break;
             default: pendingTool = t; pick();
         }
     }
@@ -509,6 +530,11 @@ public class StudioActivity extends Activity implements StudioView.Listener {
             pendingTool = null;
             if ("print".equals(t)) { openPhoto(us.get(0), "print"); return; }
             openPhoto(us.get(0), t);
+        } else if (req == REQ_GROUP) {
+            aiGroup.clear();
+            for (Uri x : us) if (aiGroup.size() < 5) aiGroup.add(x);
+            panel();
+            line("👨‍👩‍👦 " + aiGroup.size() + " ఫోటోలు" + (aiGroup.size() < 2 ? ": కనీసం 2 కావాలి" : ""));
         } else if (req == REQ_MANY) {
             if (us.size() == 1) { openPhoto(us.get(0), null); return; }
             startCollage(us);
@@ -570,6 +596,10 @@ public class StudioActivity extends Activity implements StudioView.Listener {
                 adviceFix = null;
                 pointFor = "bg";
                 origSize = os;
+                aiA = aiB = null;
+                aiBefore = null;
+                aiStrokes.clear();
+                if (!"group".equals(aiJob)) aiGroup.clear();
                 showEditor();
                 String t = thenTool == null || thenTool.isEmpty() ? "fix" : thenTool;
                 if (t.equals("print")) { tool("fix"); print(); }
@@ -627,7 +657,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
     }
 
     private static final String[][] TOOLS = {{"fix", "✨ సరిచేయి"}, {"crop", "✂️ కట్ & తిప్పు"}, {"adjust", "🎚️ వెలుగు-రంగు"}, {"looks", "🎨 లుక్స్"},
-            {"portrait", "🌫️ పోర్ట్రెయిట్"}, {"erase", "🧽 చెరుపు"}, {"spot", "🩹 మచ్చలు"}, {"touch", "😊 టచ్-అప్"}, {"big", "🔍 2× పెద్దది"},
+            {"ai", "🖼️ AI పనులు"}, {"portrait", "🌫️ పోర్ట్రెయిట్"}, {"erase", "🧽 చెరుపు"}, {"spot", "🩹 మచ్చలు"}, {"touch", "😊 టచ్-అప్"}, {"big", "🔍 2× పెద్దది"},
             {"text", "🔤 అక్షరాలు"}, {"sticker", "😀 స్టిక్కర్లు"}, {"frame", "🖼️ ఫ్రేమ్"}, {"card", "🎉 కార్డు"}, {"bg", "🧍 నేపథ్యం"},
             {"hide", "🙈 దాచు"}, {"compare", "↔️ పోల్చు"}, {"photo3d", "🎞️ 3D ఫోటో"}, {"print", "🖨️ ప్రింట్"}, {"passport", "🪪 పాస్‌పోర్ట్"}};
 
@@ -663,8 +693,10 @@ public class StudioActivity extends Activity implements StudioView.Listener {
                 view.brush(brushPx());
                 view.hint(tool.equals("spot") ? "🩹 మచ్చ మీద నొక్కండి / గీత మీద గీయండి" : "🧽 తీసేయాల్సినదాని మీద రంగు వేయండి");
                 break;
+            case "ai": aiMode(); break;
             default: view.mode(StudioView.EDIT);
         }
+        if (!tool.equals("ai")) view.labels("ముందు", "తర్వాత");
         if (tool.equals("touch") && faces == null) findSkin();
         if (!tool.equals("text") && !tool.equals("sticker")) view.select(-1);
         if (tool.equals("looks") && !was.equals("looks")) lookThumbs = null; // (small pictures of the edit as it is now)
@@ -676,7 +708,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
     }
 
     /** Tools that work on the photo itself (no frame / card on the screen). */
-    private static boolean onPhoto(String t) { return t.equals("crop") || t.equals("hide") || t.equals("point") || t.equals("erase") || t.equals("spot"); }
+    private static boolean onPhoto(String t) { return t.equals("crop") || t.equals("hide") || t.equals("point") || t.equals("erase") || t.equals("spot") || t.equals("ai"); }
 
     // ================================================================ undo / redo / changes
 
@@ -727,7 +759,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         StudioDoc d = doc.copy();
         d.layers.clear();
         if (tool.equals("crop")) { d.crop = new double[]{0, 0, 1, 1}; d.hides.clear(); d.frame = ""; d.card = ""; }
-        if (tool.equals("hide") || tool.equals("point") || tool.equals("erase") || tool.equals("spot")) { d.frame = ""; d.card = ""; } // (taps / boxes / strokes are on the photo itself)
+        if (tool.equals("hide") || tool.equals("point") || tool.equals("erase") || tool.equals("spot") || tool.equals("ai")) { d.frame = ""; d.card = ""; } // (taps / boxes / strokes / the AI: the photo itself)
         return d;
     }
 
@@ -763,7 +795,8 @@ public class StudioActivity extends Activity implements StudioView.Listener {
                 if (my != renderToken || destroyed) { fb.recycle(); return; }
                 Bitmap old = base;
                 base = fb;
-                view.show(fb, tool.equals("crop") ? null : doc.layers);
+                if (tool.equals("ai") && aiA != null) { if (old != null && old != fb) old.recycle(); return; } // (the AI's answer stays on the screen)
+                view.show(fb, tool.equals("crop") || tool.equals("ai") ? null : doc.layers);
                 if (tool.equals("crop")) view.crop(doc.crop, aspectFor(doc.size, fb));
                 if (tool.equals("hide")) showBoxes();
                 if (old != null && old != fb) old.recycle();
@@ -829,6 +862,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
             case "frame": framePanel(); break;
             case "card": cardPanel(); break;
             case "bg": bgPanel(); break;
+            case "ai": aiPanel(); break;
             case "portrait": portraitPanel(); break;
             case "erase": healPanel(false); break;
             case "spot": healPanel(true); break;
@@ -1693,6 +1727,15 @@ public class StudioActivity extends Activity implements StudioView.Listener {
     }
 
     @Override public void strokeDone(float[] pts, float rN) {
+        if (tool.equals("ai") && pts.length >= 2) { // 🖼️ the AI eraser's red strokes stay until it runs
+            float[] m = new float[pts.length + 1];
+            m[0] = rN;
+            System.arraycopy(pts, 0, m, 1, pts.length);
+            aiStrokes.add(m);
+            view.marks(aiStrokes);
+            panel();
+            return;
+        }
         if (src == null || !(tool.equals("erase") || tool.equals("spot")) || pts.length < 2) return;
         int W = src.getWidth(), H = src.getHeight();
         double[] g = StudioFx.geometry(W, H, doc.rot90, doc.flip, doc.deg, doc.crop);
@@ -1792,6 +1835,447 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         });
     }
 
+
+    // ================================================================ 🖼️ build 5: picture AI (paid, his tap, his AI)
+
+    private void aiMode() {
+        PhotoAiJobs.Job j = PhotoAiJobs.job(aiJob);
+        if (aiA != null) { showAiResult(); return; }
+        view.labels("ముందు", "తర్వాత");
+        if (j != null && j.kind == PhotoAiJobs.MASK) {
+            view.mode(StudioView.PAINT);
+            view.brush(dp(new float[]{9, 18, 32}[Math.max(0, Math.min(2, brushSize))]));
+            view.marks(aiStrokes);
+            view.hint("🧽 తీసేయాల్సినవాటి మీద ఎరుపు రంగు వేయండి");
+        } else view.mode(StudioView.EDIT);
+    }
+
+    private void showAiResult() {
+        if (aiA == null) return;
+        if (aiB != null) {
+            view.mode(StudioView.COMPARE);
+            view.labels("A", "B");
+            view.before(aiA.shown);
+            view.show(aiB.shown, null);
+            return;
+        }
+        boolean same = aiBefore != null && Math.abs(aiBefore.getWidth() / (float) aiBefore.getHeight() - aiA.shown.getWidth() / (float) aiA.shown.getHeight()) < 0.03f;
+        if (same) {
+            view.mode(StudioView.COMPARE);
+            view.labels("ముందు", "AI తర్వాత");
+            view.before(aiBefore);
+        } else view.mode(StudioView.EDIT);
+        view.show(aiA.shown, null);
+    }
+
+    /** The picture's size for this job on this AI (the edit as it is, fitted to what that AI takes; ↔️ with its new edges). */
+    private int[] aiSize(PhotoAiJobs.Job j, String id) {
+        int ow0 = origSize[0], oh0 = origSize[1];
+        if (ow0 <= 0 || oh0 <= 0) { ow0 = src.getWidth(); oh0 = src.getHeight(); }
+        double k = Math.min(1, Math.sqrt(StudioRender.FULL_MAX / ((double) ow0 * oh0)));
+        double[] g = StudioFx.geometry((int) Math.round(ow0 * k), (int) Math.round(oh0 * k), doc.rot90, doc.flip, doc.deg, doc.crop);
+        String co = PhotoAiJobs.company(id), m = PhotoAiJobs.model(id);
+        int[] f = j.kind == PhotoAiJobs.SEE ? PhotoAiJobs.fit((int) g[6], (int) g[7], 1_700_000L, 1280)
+                : PhotoAiJobs.fit((int) g[6], (int) g[7], PhotoAiJobs.maxPixels(co, m, j), PhotoAiJobs.maxSide(co, m));
+        if (j.kind == PhotoAiJobs.PAD) { int[] pd = PhotoAiJobs.padding(f[0], f[1], aiOption); return new int[]{pd[0], pd[1]}; }
+        return f;
+    }
+
+    private double aiEstimate(PhotoAiJobs.Job j, String id) {
+        if (j.kind != PhotoAiJobs.SEE && id.isEmpty()) return -1;
+        int[] sz = aiSize(j, id);
+        return PhotoAi.estimate(this, p, id, j, sz[0], sz[1], j.kind == PhotoAiJobs.MULTI ? Math.max(2, aiGroup.size()) : 1);
+    }
+
+    private void aiPanel() {
+        if (aiA != null) { aiResultPanel(); return; }
+        PhotoAiJobs.Job j = PhotoAiJobs.job(aiJob);
+        if (j == null) { aiJob = "repair"; j = PhotoAiJobs.job(aiJob); }
+        LinearLayout r = row(panel);
+        for (PhotoAiJobs.Job k : PhotoAiJobs.JOBS)
+            add(r, chip(k.name, k.id.equals(aiJob), v -> { aiJob = k.id; aiOption = k.options == null ? "" : k.options[0][0]; aiStrokes.clear(); view.marks(aiStrokes); tool("ai"); }));
+        note(panel, j.help);
+        final PhotoAiJobs.Job jj = j;
+        String id = j.kind == PhotoAiJobs.SEE ? "" : PhotoAi.chosen(p, j);
+        if (j.kind == PhotoAiJobs.SEE) note(panel, "👁️ మీ Jarvis మెదడు (" + p.model() + ") చూసి తెలుగులో చెబుతుంది.");
+        else {
+            LinearLayout mr = row(panel);
+            add(mr, chip(id.isEmpty() ? "🤖 AI ఎంచుకోండి (🔁 జాబితా)" : "🤖 " + PhotoAi.label(id) + "  🔁", id.isEmpty(), v -> pickAi(jj, false)));
+            if (!p.sp.getString(PhotoAi.K_JOB + j.id, "").isEmpty()) add(mr, chip("↺ ఖాళీ చేయి", false, v -> { p.sp.edit().remove(PhotoAi.K_JOB + jj.id).apply(); panel(); }));
+            if (PhotoAi.fromWorkshop(p, j)) note(panel, "(ఈ పని పెట్టె ఖాళీ: 🛠️ వర్క్‌షాప్ \"స్టూడియో ఫోటో AI\" (" + PhotoAiJobs.model(id) + ") వాడతాను. వేరేది కావాలంటే 🤖 నొక్కండి.)");
+        }
+        if (j.options != null) {
+            LinearLayout or = row(panel);
+            for (String[] o : j.options) add(or, chip(o[1], o[0].equals(aiOption), v -> { aiOption = o[0]; panel(); }));
+            if (j.id.equals("style")) {
+                for (String[] sv : PhotoAiJobs.unpack(p.sp.getString(PhotoAi.K_SAVED + "style", "")))
+                    add(or, chip("👤 " + sv[0], sv[1].equals(aiOption), v -> { aiOption = sv[1]; panel(); }));
+                add(or, chip("💾 నా శైలి దాచు", false, v -> saveWords("style")));
+            }
+        }
+        if (j.words) {
+            LinearLayout wr = row(panel);
+            add(wr, chip(aiWords.isEmpty() ? (j.id.equals("words") ? "✏️ ఏం మార్చాలో రాయండి" : "✏️ రంగు సూచనలు (కావాలంటే)") : "✏️ " + aiWords, aiWords.isEmpty() && j.id.equals("words"), v -> askWords(jj)));
+            if (!aiWords.isEmpty()) {
+                add(wr, chip("✕", false, v -> { aiWords = ""; panel(); }));
+                add(wr, chip("💾 దాచు", false, v -> saveWords(jj.id)));
+            }
+            for (String[] sv : PhotoAiJobs.unpack(p.sp.getString(PhotoAi.K_SAVED + j.id, "")))
+                add(wr, chip("👤 " + sv[0], sv[1].equals(aiWords), v -> { aiWords = sv[1]; panel(); }));
+        }
+        if (j.kind == PhotoAiJobs.MASK) {
+            LinearLayout br = row(panel);
+            String[] names = {"చిన్న", "మధ్య", "పెద్ద"};
+            for (int i = 0; i < 3; i++) { final int k = i; add(br, chip("🖌️ " + names[i], brushSize == k, v -> { brushSize = k; aiMode(); panel(); })); }
+            if (!aiStrokes.isEmpty()) {
+                add(br, chip("↶ చివరిది", false, v -> { aiStrokes.remove(aiStrokes.size() - 1); view.marks(aiStrokes); panel(); }));
+                add(br, chip("↺ రంగు తీసేయి (" + aiStrokes.size() + ")", false, v -> { aiStrokes.clear(); view.marks(aiStrokes); panel(); }));
+            }
+        }
+        if (j.kind == PhotoAiJobs.MULTI) {
+            LinearLayout gr = row(panel);
+            add(gr, chip("📷 ఫోటోలు ఎంచుకో (2–5, ఒకే నిమిషం)", aiGroup.size() < 2, v -> pick(REQ_GROUP, true)));
+            note(panel, aiGroup.isEmpty() ? "మొదటి ఫోటో ఆధారంగా చేస్తుంది. ఫోటోలు 3 నిమిషాల్లోపు తీసినవే (ఫోటోలోని సమయం చూస్తాను)." : aiGroup.size() + " ఫోటోలు ఎంచుకున్నారు.");
+        }
+        double est = aiEstimate(j, id);
+        LinearLayout gor = row(panel);
+        TextView go = chip("▶️ AI తో చేయి · " + (est < 0 ? (id.isEmpty() && j.kind != PhotoAiJobs.SEE ? "ముందు AI ఎంచుకోండి" : "ధర తెలియదు") : "సుమారు " + PhotoAiJobs.rupees(est)), false, v -> aiStart(null, false, false));
+        go.setTextSize(15);
+        go.setBackground(Ui.round(this, Ui.GOLD, 0, 999));
+        go.setTextColor(Ui.GOLD_INK);
+        add(gor, go);
+        note(panel, "అక్షరాలు / ఫ్రేమ్ / కార్డు AI కి పంపను (తర్వాత మళ్ళీ వేయొచ్చు). ఈ ఒక్క ఫోటో మీరు ఎంచుకున్న AI కంపెనీకి మాత్రమే వెళ్తుంది; Jarvis ఎక్కడా దాచదు. "
+                + "ఖర్చు మీరు నొక్కితేనే. " + Workshop.spendLine(this, p));
+    }
+
+    private void aiResultPanel() {
+        LinearLayout r = row(panel);
+        if (aiB == null) {
+            TextView keep = chip("✅ ఉంచు (కొత్త కాపీ)", false, v -> aiKeep(aiA));
+            keep.setBackground(Ui.round(this, Ui.GOLD, 0, 999));
+            keep.setTextColor(Ui.GOLD_INK);
+            add(r, keep);
+            add(r, chip("⚖️ ఇంకో AI తో పోల్చు", false, v -> pickAi(PhotoAiJobs.job(aiJob), true)));
+            add(r, chip("🔁 మళ్ళీ", false, v -> aiStart(aiA.id, false, false)));
+            add(r, chip("✕ వద్దు", false, v -> aiDiscard()));
+            note(panel, "🖼️ " + PhotoAi.label(aiA.id) + " · ఖర్చు " + (aiA.rupees < 0 ? "తెలియదు" : "సుమారు " + PhotoAiJobs.rupees(aiA.rupees))
+                    + ". తెల్ల గీత లాగి ముందు / తర్వాత చూడండి. ముఖాలు మారితే ✕ లేదా ⚖️ తో వేరే AI. అసలు ఫోటో అలాగే ఉంది.");
+        } else {
+            add(r, chip("⬅️ A ఉంచు", false, v -> aiKeep(aiA)));
+            add(r, chip("➡️ B ఉంచు", false, v -> aiKeep(aiB)));
+            add(r, chip("✕ రెండూ వద్దు", false, v -> aiDiscard()));
+            note(panel, "A = " + PhotoAi.label(aiA.id) + " (" + PhotoAiJobs.rupees(aiA.rupees) + ")\nB = " + PhotoAi.label(aiB.id) + " (" + PhotoAiJobs.rupees(aiB.rupees) + ")\nతెల్ల గీత లాగి పోల్చండి.");
+        }
+    }
+
+    /** 🔁 The models of every company he has a key for that can do this job (his pick; second = ⚖️ just this once). */
+    private void pickAi(PhotoAiJobs.Job j, boolean second) {
+        if (j == null || j.kind == PhotoAiJobs.SEE || src == null) return;
+        final int[] sz = aiSize(j, "");
+        final int images = j.kind == PhotoAiJobs.MULTI ? Math.max(2, aiGroup.size()) : 1;
+        busy("🔁 AI ల జాబితా తెస్తున్నాను…");
+        new Thread(() -> {
+            StringBuilder probs = new StringBuilder();
+            List<PhotoAi.Choice> cs = PhotoAi.choices(this, p, j, sz[0], sz[1], images, probs);
+            ui.post(() -> {
+                busy(null);
+                if (destroyed) return;
+                if (cs.isEmpty()) {
+                    new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("🤖 ఈ పనికి AI దొరకలేదు")
+                            .setMessage((probs.length() > 0 ? probs.toString().trim() + "\n\n" : "")
+                                    + "⚙️ → 📸 ఫోటో స్టూడియో AI / Jarvis మెదడు లో OpenAI, Gemini, Venice, fal.ai లేదా Stability key ఒకటి పెట్టండి (మీరే టైప్ చేయాలి).")
+                            .setPositiveButton("సరే", null).show();
+                    return;
+                }
+                if (probs.length() > 0) toast(probs.toString().trim());
+                String[] items = new String[cs.size()];
+                for (int i = 0; i < items.length; i++) items[i] = cs.get(i).label;
+                new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                        .setTitle(second ? "⚖️ పోల్చడానికి రెండో AI (చౌకది పైన)" : j.name + ": AI ఎంచుకోండి (చౌకది పైన)")
+                        .setItems(items, (d, i) -> {
+                            if (second) aiStart(cs.get(i).id, true, false);
+                            else { p.sp.edit().putString(PhotoAi.K_JOB + j.id, cs.get(i).id).apply(); panel(); }
+                        }).setNegativeButton("వద్దు", null).show();
+            });
+        }, "jarvis-photo-ai-list").start();
+    }
+
+    private void askWords(PhotoAiJobs.Job j) {
+        EditText e = new EditText(this);
+        e.setText(aiWords);
+        e.setHint(j.id.equals("color") ? "ఉదా: చొక్కా నీలం, చీర ఎరుపు" : "ఉదా: వెనకాల గోడ తెల్లగా చేయి");
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(j.id.equals("color") ? "🎨 రంగు సూచనలు" : "🪄 ఏం మార్చాలి?").setView(e)
+                .setPositiveButton("సరే", (d, w) -> {
+                    String t = e.getText().toString().trim();
+                    String why = PhotoAiJobs.refused(t);
+                    if (why != null) { refuse(why); return; }
+                    aiWords = t;
+                    panel();
+                }).setNegativeButton("వద్దు", null).show();
+    }
+
+    private void refuse(String why) {
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("🙏 ఇది చేయను").setMessage(why).setPositiveButton("సరే", null).show();
+    }
+
+    /** 💾 His wording kept under a name (🪄 words / 🎨 colour notes / 🎭 his own style). */
+    private void saveWords(String jobId) {
+        String words = jobId.equals("style") ? "" : aiWords;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(4), dp(16), 0);
+        EditText name = new EditText(this);
+        name.setHint("పేరు (ఉదా: నా బ్లూ లుక్)");
+        box.addView(name);
+        EditText w = new EditText(this);
+        w.setHint("శైలి మాటలు (ఉదా: పాత తెలుగు సినిమా పోస్టర్ రంగులు)");
+        if (jobId.equals("style")) box.addView(w);
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("💾 మాటలు దాచు").setView(box)
+                .setPositiveButton("దాచు", (d, x) -> {
+                    String n = name.getText().toString().trim(), t = jobId.equals("style") ? w.getText().toString().trim() : words;
+                    if (n.isEmpty() || t.isEmpty()) { toast("పేరు, మాటలు రెండూ కావాలి"); return; }
+                    String why = PhotoAiJobs.refused(t);
+                    if (why != null) { refuse(why); return; }
+                    p.sp.edit().putString(PhotoAi.K_SAVED + jobId, PhotoAiJobs.pack(PhotoAiJobs.savedAdd(PhotoAiJobs.unpack(p.sp.getString(PhotoAi.K_SAVED + jobId, "")), n, t))).apply();
+                    if (jobId.equals("style")) aiOption = t;
+                    panel();
+                }).setNegativeButton("వద్దు", null).show();
+    }
+
+    /** Cost first, his tap (voice: a 3-second wait with ✋ వద్దు instead of the question). */
+    private void aiStart(String idOverride, boolean second, boolean byVoice) {
+        if (src == null || uri == null) return;
+        if (docLock != null) { toast("📄 పత్రంలో AI మార్పులు చేయను"); return; }
+        PhotoAiJobs.Job j = PhotoAiJobs.job(aiJob);
+        if (j == null) return;
+        String id = j.kind == PhotoAiJobs.SEE ? "" : idOverride != null ? idOverride : PhotoAi.chosen(p, j);
+        if (j.kind != PhotoAiJobs.SEE && id.isEmpty()) { toast("ముందు ఈ పనికి 🤖 AI ఎంచుకోండి"); pickAi(j, false); return; }
+        if (j.id.equals("words") && aiWords.trim().isEmpty()) { askWords(j); return; }
+        String why = j.words ? PhotoAiJobs.refused(aiWords) : null;
+        if (why != null) { refuse(why); return; }
+        if (j.kind == PhotoAiJobs.MASK && aiStrokes.isEmpty()) { toast("ముందు తీసేయాల్సినవాటి మీద వేలితో ఎరుపు రంగు వేయండి"); return; }
+        if (j.kind == PhotoAiJobs.MULTI && aiGroup.size() < 2) { toast("ఒకే నిమిషంలో తీసిన 2–5 ఫోటోలు ఎంచుకోండి"); pick(REQ_GROUP, true); return; }
+        String over = Workshop.overLimit(this, p);
+        if (over != null) { new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setMessage(over).setPositiveButton("సరే", null).show(); return; }
+        double est = aiEstimate(j, id);
+        String who = j.kind == PhotoAiJobs.SEE ? "మీ Jarvis మెదడు (" + p.model() + ")" : PhotoAi.label(id);
+        String cost = est < 0 ? "ధర తెలియదు (ఆ కంపెనీ ఖాతాలో చూడండి)" : "సుమారు " + PhotoAiJobs.rupees(est);
+        if (byVoice) { paidWait(j.name + " · " + who + " · " + cost, () -> aiRun(j, id, second)); return; }
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("🖼️ AI తో చేయనా?")
+                .setMessage(j.name + (second ? " (⚖️ పోల్చడానికి)" : "") + "\nAI: " + who + "\nఖర్చు: " + cost + "\n" + Workshop.spendLine(this, p)
+                        + "\n\nఈ ఒక్క ఫోటో " + (j.kind == PhotoAiJobs.SEE ? "మీ మెదడు AI" : PhotoAiJobs.companyName(PhotoAiJobs.company(id))) + " కి మాత్రమే వెళ్తుంది; Jarvis ఎక్కడా దాచదు.")
+                .setPositiveButton("▶️ చేయి", (d, w) -> aiRun(j, id, second)).setNegativeButton("వద్దు", null).show();
+    }
+
+    private void paidWait(String what, Runnable go) {
+        paidGo = go;
+        busy("🗣️ " + what + "\n3 సెకన్లలో మొదలుపెడతాను · వద్దంటే \"వద్దు\" అనండి / ఇక్కడ నొక్కండి ✋");
+        busyView.setOnClickListener(v -> cancelPaid());
+        if (ear != null) ear.listenShort(3);
+        ui.removeCallbacks(paidRun);
+        ui.postDelayed(paidRun, 3300);
+    }
+
+    private final Runnable paidRun = () -> {
+        Runnable g = paidGo;
+        paidGo = null;
+        busyView.setOnClickListener(null);
+        busy(null);
+        if (g != null && !destroyed) g.run();
+    };
+
+    private void cancelPaid() {
+        if (paidGo == null) return;
+        paidGo = null;
+        ui.removeCallbacks(paidRun);
+        busyView.setOnClickListener(null);
+        busy(null);
+        line("✋ ఆపాను. ఖర్చు లేదు.");
+    }
+
+    /** The job on the worker: the edit as it is (no words / frames / cards), at the AI's size → the AI → shown beside the photo. */
+    private void aiRun(PhotoAiJobs.Job j, String id, boolean second) {
+        if (src == null || uri == null) return;
+        final StudioDoc d = doc.copy();
+        d.layers.clear(); d.frame = ""; d.card = ""; d.up2 = false;
+        final Uri u = uri;
+        final StudioRender.Aids aids = aidsNow(d);
+        aids.bgPhoto = bgPhoto;
+        final List<float[]> strokes = new ArrayList<>(aiStrokes);
+        final List<Uri> group = new ArrayList<>(aiGroup);
+        final String option = aiOption, words = aiWords;
+        final String co = PhotoAiJobs.company(id), m = PhotoAiJobs.model(id);
+        busy(j.kind == PhotoAiJobs.SEE ? "👁️ మీ మెదడు ఫోటో చూస్తోంది…" : "🖼️ " + PhotoAiJobs.companyName(co) + " తో చేస్తున్నాను…\n(30–90 సెకన్లు పట్టొచ్చు)");
+        work.execute(() -> {
+            Bitmap in = null, area = null;
+            List<Bitmap> more = new ArrayList<>();
+            try {
+                long maxPx = j.kind == PhotoAiJobs.SEE ? 1_700_000L : PhotoAiJobs.maxPixels(co, m, j);
+                int maxSide = j.kind == PhotoAiJobs.SEE ? 1280 : PhotoAiJobs.maxSide(co, m);
+                Bitmap s;
+                if (j.kind == PhotoAiJobs.MULTI) {
+                    long[] times = new long[group.size()];
+                    for (int i = 0; i < times.length; i++) times[i] = takenAt(group.get(i));
+                    if (!PhotoAiJobs.sameMoment(times)) throw new PhotoAi.Problem("ఈ ఫోటోలు ఒకే నిమిషంలో (3 నిమిషాల్లోపు) తీసినవి కావు / సమయం తెలియలేదు: ఈ పని చేయను (వేరే క్షణాల మనుషుల్ని కలపను).");
+                    s = StudioRender.decode(this, group.get(0), maxPx);
+                } else {
+                    s = StudioRender.decode(this, u, Math.min(StudioRender.FULL_MAX, Math.max(maxPx * 2, 2_000_000L)));
+                    if (!d.heals.isEmpty()) aids.patches = StudioRender.patches(s, d.heals, 900);
+                    Bitmap r = StudioRender.render(this, s, d, aids, false, true);
+                    freePatches(aids);
+                    s = r;
+                }
+                int[] f = PhotoAiJobs.fit(s.getWidth(), s.getHeight(), maxPx, maxSide);
+                in = f[0] == s.getWidth() && f[1] == s.getHeight() ? s : Bitmap.createScaledBitmap(s, f[0], f[1], true);
+                if (in != s) s.recycle();
+                if (j.kind == PhotoAiJobs.SEE) {
+                    String said = PhotoAi.see(p, j.id, in);
+                    double rs = PhotoAi.estimate(this, p, "", j, 0, 0, 1);
+                    Workshop.spendStudio(this, Math.max(0, rs), true);
+                    ui.post(() -> { busy(null); if (!destroyed) seeDialog(j.name, said); });
+                    return;
+                }
+                if (j.kind == PhotoAiJobs.MASK) area = strokeArea(strokes, in.getWidth(), in.getHeight());
+                int[] pad = j.kind == PhotoAiJobs.PAD ? PhotoAiJobs.padding(in.getWidth(), in.getHeight(), option) : null;
+                if (j.kind == PhotoAiJobs.MULTI) for (int i = 1; i < group.size(); i++) {
+                    Bitmap b = StudioRender.decode(this, group.get(i), maxPx);
+                    int[] g = PhotoAiJobs.fit(b.getWidth(), b.getHeight(), maxPx, maxSide);
+                    Bitmap bb = g[0] == b.getWidth() && g[1] == b.getHeight() ? b : Bitmap.createScaledBitmap(b, g[0], g[1], true);
+                    if (bb != b) b.recycle();
+                    more.add(bb);
+                }
+                PhotoAi.Out o = PhotoAi.run(this, p, id, j, in, area, pad, more, option, words);
+                Workshop.spendStudio(this, Math.max(0, o.rupees), true);
+                AiOut a = new AiOut();
+                a.bytes = o.bytes;
+                a.shown = decodeShown(o.bytes, 2_500_000L);
+                a.id = id;
+                a.rupees = o.rupees;
+                if (a.shown == null) throw new PhotoAi.Problem("AI ఇచ్చిన బొమ్మ తెరవలేకపోయాను.");
+                final Bitmap before = j.kind == PhotoAiJobs.PAD ? null : in.copy(Bitmap.Config.ARGB_8888, false);
+                ui.post(() -> {
+                    busy(null);
+                    if (destroyed || u != uri) return;
+                    if (second && aiA != null) aiB = a;
+                    else { aiA = a; aiB = null; aiBefore = before; aiStrokes.clear(); }
+                    tool("ai");
+                    line("🖼️ " + PhotoAi.label(id) + " · ఖర్చు " + (a.rupees < 0 ? "తెలియదు" : "సుమారు " + PhotoAiJobs.rupees(a.rupees)));
+                });
+            } catch (Throwable t) {
+                final String why = t instanceof Exception ? PhotoAi.why((Exception) t) : "ఫోటో చాలా పెద్దది / ఫోన్ మెమరీ సరిపోలేదు";
+                ui.post(() -> {
+                    busy(null);
+                    if (destroyed) return;
+                    new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("🖼️ AI పని కాలేదు")
+                            .setMessage((j.kind == PhotoAiJobs.SEE ? "మీ Jarvis మెదడు" : PhotoAi.label(id)) + "\n" + why + "\n\n(వేరే AI ని నేనే వాడను: మీరు ఎంచుకున్నదే.)")
+                            .setPositiveButton("సరే", null).show();
+                });
+            } finally {
+                if (in != null) in.recycle();
+                if (area != null) area.recycle();
+                for (Bitmap b : more) b.recycle();
+            }
+        });
+    }
+
+    /** When a photo was taken (its EXIF time), 0 when not known. */
+    private long takenAt(Uri u) {
+        try (java.io.InputStream in = getContentResolver().openInputStream(u)) {
+            if (in == null) return 0;
+            android.media.ExifInterface e = new android.media.ExifInterface(in);
+            String t = e.getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL);
+            if (t == null) t = e.getAttribute(android.media.ExifInterface.TAG_DATETIME);
+            if (t == null) return 0;
+            java.util.Date d = new java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.ROOT).parse(t);
+            return d == null ? 0 : d.getTime();
+        } catch (Exception e) { return 0; }
+    }
+
+    /** The red strokes as an edit area (alpha) at w × h. */
+    private static Bitmap strokeArea(List<float[]> strokes, int w, int h) {
+        Bitmap a = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8);
+        android.graphics.Canvas c = new android.graphics.Canvas(a);
+        android.graphics.Paint pt = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        pt.setColor(Color.BLACK);
+        pt.setStyle(android.graphics.Paint.Style.STROKE);
+        pt.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        pt.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        for (float[] m : strokes) {
+            if (m.length < 3) continue;
+            float r = Math.max(1.5f, m[0] * w * 1.15f); // (a little wider than painted: edges of the thing go too)
+            if (m.length < 5) { android.graphics.Paint dot = new android.graphics.Paint(pt); dot.setStyle(android.graphics.Paint.Style.FILL); c.drawCircle(m[1] * w, m[2] * h, r, dot); continue; }
+            pt.setStrokeWidth(2 * r);
+            android.graphics.Path path = new android.graphics.Path();
+            for (int i = 1; i + 1 < m.length; i += 2) { if (i == 1) path.moveTo(m[i] * w, m[i + 1] * h); else path.lineTo(m[i] * w, m[i + 1] * h); }
+            c.drawPath(path, pt);
+        }
+        return a;
+    }
+
+    private static Bitmap decodeShown(byte[] b, long maxPixels) {
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length, o);
+        if (o.outWidth <= 0) return null;
+        int sm = 1;
+        while ((long) (o.outWidth / sm) * (o.outHeight / sm) > maxPixels) sm *= 2;
+        android.graphics.BitmapFactory.Options d = new android.graphics.BitmapFactory.Options();
+        d.inSampleSize = sm;
+        return android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length, d);
+    }
+
+    private void seeDialog(String title, String said) {
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(title).setMessage(said)
+                .setPositiveButton("సరే", null).show();
+    }
+
+    /** ✅ The AI's picture as a NEW copy (Pictures/Jarvis/studio, marked as AI-made); then open it to keep editing? */
+    private void aiKeep(AiOut a) {
+        if (a == null) return;
+        busy("💾 AI ఫోటో సేవ్ చేస్తున్నాను…");
+        final String job = aiJob;
+        work.execute(() -> {
+            try {
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                android.graphics.BitmapFactory.decodeByteArray(a.bytes, 0, a.bytes.length, o);
+                boolean jpg = a.bytes.length > 3 && (a.bytes[0] & 255) == 0xFF && (a.bytes[1] & 255) == 0xD8;
+                byte[] out;
+                if (jpg && (long) o.outWidth * o.outHeight <= 16_800_000L) out = a.bytes;
+                else {
+                    Bitmap b = decodeShown(a.bytes, 16_800_000L);
+                    if (b == null) throw new IllegalStateException();
+                    out = StudioRender.jpeg(b, 95);
+                    b.recycle();
+                }
+                out = StudioRender.mark(out, PhotoAi.AI_MARK);
+                Uri saved = StudioRender.save(this, out, "ai_" + job + "_" + StudioRender.stamp() + ".jpg");
+                ui.post(() -> {
+                    busy(null);
+                    aiDiscard();
+                    new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                            .setMessage("💾 AI ఫోటో కొత్త కాపీగా Pictures/Jarvis/studio లో సేవ్ అయింది (అసలు ఫోటో అలాగే ఉంది).")
+                            .setPositiveButton("✏️ దాన్ని ఎడిట్‌కి తెరువు", (d, w) -> {
+                                if (dirty) ask("ఇప్పటి ఎడిట్ (అక్షరాలు / ఫ్రేమ్ ఉంటే) కూడా సేవ్ చేయాలా?", "💾 సేవ్", () -> save(false, () -> openPhoto(saved, "fix")), "వద్దు", () -> openPhoto(saved, "fix"));
+                                else openPhoto(saved, "fix");
+                            })
+                            .setNeutralButton("📤 పంపు", (d, w) -> StudioRender.share(this, saved, "image/jpeg"))
+                            .setNegativeButton("ఇక్కడే ఉండు", null).show();
+                });
+            } catch (Throwable t) { ui.post(() -> { busy(null); toast("సేవ్ కాలేదు"); }); }
+        });
+    }
+
+    private void aiDiscard() {
+        Bitmap[] old = {aiA == null ? null : aiA.shown, aiB == null ? null : aiB.shown, aiBefore};
+        aiA = aiB = null;
+        aiBefore = null;
+        view.before(null);
+        tool("ai");
+        refresh();
+        ui.postDelayed(() -> { for (Bitmap b : old) if (b != null && !b.isRecycled()) b.recycle(); }, 600);
+    }
 
     // ================================================================ the view tells
 
@@ -1983,11 +2467,30 @@ public class StudioActivity extends Activity implements StudioView.Listener {
             @Override public void line(String text) { if (text != null && !text.isEmpty()) StudioActivity.this.line(text); }
             @Override public void mic(int state) { micBtn.setText(state == WorkshopVoice.LISTENING ? "👂" : "🎙️"); }
             @Override public boolean front() { return resumed && !destroyed; }
-            @Override public boolean waitWords(String words) { return false; }
+            @Override public boolean waitWords(String words) {
+                if (paidGo == null || words == null) return false;
+                String w = words.toLowerCase(Locale.ROOT);
+                if (w.contains("వద్దు") || w.contains("ఆపు") || w.contains("ఆగు") || w.contains("stop") || w.contains("cancel") || w.equals("no")) { cancelPaid(); return true; }
+                return false;
+            }
         };
     }
 
     private boolean heard(String said) {
+        String[] ai = PhotoAiJobs.voice(said); // 🖼️ (build 5) picture-AI jobs first ("పాత ఫోటో బాగుచేయి" is not the sepia look)
+        if (ai != null && !collage) {
+            aiJob = ai[0];
+            PhotoAiJobs.Job aj = PhotoAiJobs.job(aiJob);
+            aiOption = aj.options == null ? "" : aj.options[0][0];
+            if (!ai[1].isEmpty()) aiWords = ai[1];
+            if (uri == null) { pendingTool = "ai"; pick(); return true; }
+            tool("ai");
+            if (aj.kind == PhotoAiJobs.MASK) { line("🧽 తీసేయాల్సినవాటి మీద వేలితో ఎరుపు రంగు వేసి ▶️ నొక్కండి"); return true; }
+            if (aj.kind == PhotoAiJobs.MULTI) { line("👨‍👩‍👦 ముందు ఒకే నిమిషంలో తీసిన 2–5 ఫోటోలు ఎంచుకోండి"); return true; }
+            if (aj.words && aiWords.trim().isEmpty() && aj.id.equals("words")) { line("🪄 ఏం మార్చాలో చెప్పండి / రాయండి"); return true; }
+            aiStart(null, false, true);
+            return true;
+        }
         String[] c = StudioFx.command(said);
         if (c == null) return false;
         String k = c[0], v = c[1];
