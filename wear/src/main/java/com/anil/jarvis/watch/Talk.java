@@ -257,6 +257,7 @@ final class Talk {
             case Link.P_RADIO: RadioPlayer.fromPhone(app, o); break; // W36: play / stop the radio here
             case Link.P_FALL_END: Help.endFromPhone(); break;       // W42: answered on the phone
             case Link.P_PHOTO: Photos.got(app, o); break;            // W54: a picture from the phone
+            case Link.P_CAM: CamRemote.got(o); break;                // 📸 the pro camera's picture / tip (only while its screen is open)
             case Link.P_FIND: FindWatch.ring(app); break;            // W66: "నా వాచ్ ఎక్కడ?"
             case Link.P_REC_OK: RecService.confirmed(app, o.optString("id")); break; // W56: the phone has the whole recording
             case Link.P_SMART: SmartWake.start(app, o); break;       // W68: his alarm is near: feel for light sleep

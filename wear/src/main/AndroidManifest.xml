@@ -210,6 +210,13 @@
             android:taskAffinity=""
             android:launchMode="singleTop" />
 
+        <!-- 📸 the phone's pro camera remote: small live picture + shot / timer / video -->
+        <activity
+            android:name=".CamRemote"
+            android:exported="false"
+            android:taskAffinity=""
+            android:launchMode="singleTop" />
+
         <!-- W40 / W42: 🆘 and "బాగున్నారా?" after a fall -->
         <activity
             android:name=".Help"

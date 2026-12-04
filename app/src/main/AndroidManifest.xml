@@ -557,6 +557,16 @@
             android:windowSoftInputMode="adjustResize"
             android:configChanges="keyboardHidden|smallestScreenSize|screenLayout" />
 
+        <!-- 📸 Jarvis ప్రో కెమెరా (4 Dec 2026, camera + photo studio build 1): its own screen; the Jarvis camera above stays as it is -->
+        <activity
+            android:name=".ProCameraActivity"
+            android:exported="false"
+            android:label="Jarvis ప్రో కెమెరా"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.anil.jarvis.procam"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout" />
+
         <activity
             android:name=".HoloActivity"
             android:exported="false"

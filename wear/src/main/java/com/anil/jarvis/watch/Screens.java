@@ -26,6 +26,7 @@ final class Screens {
             switch (s) {
                 case "compass": launch(c, new Intent(c, Compass.class).putExtra(Compass.EXTRA_TARGET, t), "🧭 దారి", false); break;
                 case "photos": launch(c, new Intent(c, Photos.class), "🖼️ ఫోటో వచ్చింది", false); break;
+                case "cam": launch(c, new Intent(c, CamRemote.class), "📸 కెమెరా రిమోట్", false); break; // the phone's pro camera
                 case "reps": launch(c, new Intent(c, Reps.class), "🏋️ రెప్స్", false); break;
                 case "record": launch(c, new Intent(c, Recorder.class), "🎙️ రికార్డ్", false); break;
                 case "bezel": launch(c, new Intent(c, Bezel.class).putExtra(Bezel.EXTRA_ID, t), "⚡ పవర్ డయల్", false); break; // (the workshop's showpiece)

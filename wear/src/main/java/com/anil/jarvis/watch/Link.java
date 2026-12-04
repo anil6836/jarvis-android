@@ -37,7 +37,8 @@ final class Link {
             P_INFO = "/jarvis/info", P_ALARM_STOP = "/jarvis/alarm/stop", P_PANEL = "/jarvis/panel", P_TIMER = "/jarvis/timer",
             P_OPEN = "/jarvis/open", P_BUZZ = "/jarvis/buzz", // phase 5: open a screen here; a turn while walking
             P_RADIO = "/jarvis/radio", P_FALL_END = "/jarvis/fall/end", P_PHOTO = "/jarvis/photo",
-            P_FIND = "/jarvis/find", P_SMART = "/jarvis/smart", P_REC_OK = "/jarvis/rec/ok";
+            P_FIND = "/jarvis/find", P_SMART = "/jarvis/smart", P_REC_OK = "/jarvis/rec/ok",
+            P_CAM = "/jarvis/cam"; // 📸 the phone's pro camera: a small picture / a tip / its state (CamRemote)
 
     private static volatile String phone;
     private static volatile long phoneAt;

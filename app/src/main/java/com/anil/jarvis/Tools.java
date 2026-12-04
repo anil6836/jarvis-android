@@ -1087,6 +1087,14 @@ final class Tools {
                 "Read a QR code or barcode from the live camera, or else from the newest photo/screenshot. UPI codes show the payee; Jarvis never pays.",
                 schema(new String[][]{{"open", "boolean", "true to open the link / UPI app after reading (only when he asks)"}})));
         DEFS.add(new Def("now_playing", "Which song or video is playing now, and in which app.", schema(new String[][]{})));
+        DEFS.add(new Def("photo_camera",
+                "📸 Jarvis ప్రో కెమెరా (phone only, free, no AI): its own camera screen for GOOD photos and videos, separate from the "
+                        + "Jarvis camera that answers questions. 🤖 ప్రో ఆటో sets light / focus / white balance / Samsung's Night-HDR-Bokeh by the scene, live "
+                        + "Telugu tips (tilt, eyes closed, backlight, shake…), manual ISO / shutter / focus / WB / EV, 🛟 safety shots, RAW, 4K video, "
+                        + "voice / palm / smile / timer / watch shutters. Use for 'ఫోటో కెమెరా తెరువు', 'మంచి ఫోటో తీయాలి', 'ప్రో కెమెరా', 'వీడియో తీయాలి', "
+                        + "'సెల్ఫీ తీయి'. action: open (photo, default) | video | selfie | check (what this phone's camera allows). Once open, the camera "
+                        + "hears 'ఫోటో తీయి', 'వీడియో మొదలు', 'ఆపు', 'జూమ్ 3', 'టైమర్', 'ఎందుకు?' itself.",
+                schema(new String[][]{{"action", "string", "open | video | selfie | check"}}, "action")));
         DEFS.add(new Def("look_at_screen",
                 "Look at what is on Anil's phone screen (the app he was using when he called Jarvis) and answer a question about it, e.g. 'what is on my screen', 'what should I reply to this message', 'explain this'.",
                 schema(new String[][]{{"question", "string", "What Anil wants to know about the screen"}}, "question")));
@@ -1370,6 +1378,7 @@ final class Tools {
             case "scan_qr": return "QR చదువుతున్నాను…";
             case "look_at_screen": return "స్క్రీన్ చూస్తున్నాను…";
             case "jarvis_camera": return "Jarvis కెమెరా…";
+            case "photo_camera": return "📸 ప్రో కెమెరా…";
             case "look_through_camera": return "కెమెరాతో చూస్తున్నాను…";
             case "add_mission": return "మిషన్ జోడిస్తున్నాను…";
             default: return "పని చేస్తున్నాను…";
@@ -1712,6 +1721,7 @@ final class Tools {
                 case "look_at_screen": return lookAtScreen(a.optString("question"));
                 case "look_through_camera": return camera(a);
                 case "jarvis_camera": return jarvisCamera(a);
+                case "photo_camera": return photoCamera(a);
                 case "voice_mode": return VoiceSwitch.apply(prefs, a.optString("mode")).toString();
                 case "save_memory": {
                     JSONObject m = store.addMemory(a.optString("text"));
@@ -8440,6 +8450,18 @@ final class Tools {
         start(i);
         return ok().put("opened", "Jarvis camera").put("next", "The camera is open and listens there by itself. Say one short line only "
                 + "(e.g. 'చూపించండి, చూసి చెబుతాను'); the camera answers his question itself.").toString();
+    }
+
+    /** 📸 The pro camera (phone only, ₹0): open for photos / video / a selfie, or its 📋 camera-power check. */
+    private String photoCamera(JSONObject a) throws Exception {
+        if (!Workshop.here(act())) return err("phone_only", "The pro camera is on his phone only. Say so in one line.");
+        if (!unlocked()) return err("locked", "The phone is locked and Anil did not unlock it.");
+        String action = a.optString("action", "open").trim().toLowerCase(Locale.ROOT);
+        Intent i = new Intent(act(), ProCameraActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(ProCameraActivity.EXTRA_VIDEO, action.startsWith("video")).putExtra(ProCameraActivity.EXTRA_FRONT, action.startsWith("self"))
+                .putExtra(ProCameraActivity.EXTRA_POWER, action.startsWith("check"));
+        start(i);
+        return ok().put("opened", "pro camera").put("next", "Say one short Telugu line only (e.g. 'కెమెరా రెడీ, \"ఫోటో తీయి\" అనండి'); the camera itself hears his next words.").toString();
     }
 
     private String itemPlace(JSONObject a) throws Exception {

@@ -140,6 +140,7 @@ final class WatchDo {
         String what = o.optString("what");
         switch (what) {
             case "sp_power": WorkshopShow.watchPower(o.optDouble("v", 0)); return; // ⌚ (I) the bezel turned: a showpiece's power
+            case "cam": ProCameraActivity.fromWatch(app, o.optString("act")); return; // ⌚ the pro camera's remote (hello / shot / timer / rec / bye)
             case "laptop": { // W83: a laptop job from the wrist (lock / music / volume / status; sleep only after his second tap there)
                 String job = o.optString("job");
                 JSONObject args = o.optJSONObject("args");
