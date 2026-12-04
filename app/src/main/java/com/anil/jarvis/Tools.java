@@ -1093,7 +1093,8 @@ final class Tools {
                         + "Telugu tips (tilt, eyes closed, backlight, shake…), manual ISO / shutter / focus / WB / EV, 🛟 safety shots, RAW, 4K video, "
                         + "voice / palm / smile / timer / watch shutters. Use for 'ఫోటో కెమెరా తెరువు', 'మంచి ఫోటో తీయాలి', 'ప్రో కెమెరా', 'వీడియో తీయాలి', "
                         + "'సెల్ఫీ తీయి'. action: open (photo, default) | video | selfie | check (what this phone's camera allows). Once open, the camera "
-                        + "hears 'ఫోటో తీయి', 'వీడియో మొదలు', 'ఆపు', 'జూమ్ 3' (up to 100× for photos: past the phone's 10× Jarvis zooms the middle), 'టైమర్', 'ఎందుకు?' itself.",
+                        + "hears 'ఫోటో తీయి', 'వీడియో మొదలు', 'ఆపు', 'జూమ్ 3' (up to 100× for photos: past the phone's 10× Jarvis zooms the middle), 'టైమర్', 'ఎందుకు?' itself, and its 🪄 smart shooting: "
+                        + "'పోజు', 'ఈ ఫోటో లాగా తీయి', 'డైరెక్టర్ మోడ్', 'ఫ్రెండ్ మోడ్', 'బైక్ షూట్', 'బంగారు వెలుగు', 'బెస్ట్ ఫోటోలు', 'వీడియో ఐడియా', 'షూట్ లిస్ట్'.",
                 schema(new String[][]{{"action", "string", "open | video | selfie | check"}}, "action")));
         DEFS.add(new Def("photo_studio",
                 "🖼️ Jarvis ఫోటో స్టూడియో (phone only, free, no AI): edit photos (✨ one-touch fix, cut / turn / straighten / sizes, light-colour "

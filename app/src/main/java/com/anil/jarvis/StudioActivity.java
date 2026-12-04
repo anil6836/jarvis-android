@@ -800,13 +800,14 @@ public class StudioActivity extends Activity implements StudioView.Listener {
                 busy(null);
                 int look = doc.adj.look;
                 float amt = doc.adj.lookAmt;
-                doc.adj = f.adj;
+                float[] taste = ShotSense.unpack(p.sp.getString(ProSmart.K_TASTE, ""));
+                doc.adj = ShotSense.withTaste(f.adj, taste);
                 doc.adj.look = look;
                 doc.adj.lookAmt = amt;
                 commit();
                 refresh();
                 panel();
-                line("✨ " + String.join(" ✓  ", f.did) + " ✓");
+                line("✨ " + String.join(" ✓  ", f.did) + " ✓" + (taste != null && taste.length >= 6 && taste[5] >= 3 ? "  🧠 మీ అలవాటు కలిపాను" : ""));
             });
         });
     }
@@ -1412,6 +1413,8 @@ public class StudioActivity extends Activity implements StudioView.Listener {
                 out.recycle();
                 Uri saved = StudioRender.save(this, jpg, "studio_" + StudioRender.stamp() + ".jpg");
                 int[] orig = StudioRender.size(this, u);
+                if (!d.adj.none() && docLock == null) // 🧠 his habit, learnt on the phone (build 3)
+                    p.sp.edit().putString(ProSmart.K_TASTE, ShotSense.pack(ShotSense.learn(ShotSense.unpack(p.sp.getString(ProSmart.K_TASTE, "")), d.adj))).apply();
                 ui.post(() -> {
                     busy(null);
                     savedUri = saved;

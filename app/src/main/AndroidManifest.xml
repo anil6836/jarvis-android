@@ -589,6 +589,13 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <!-- 🏆 the pro camera shoot's best photos (build 3) -->
+        <activity
+            android:name=".BestShotsActivity"
+            android:exported="false"
+            android:label="బెస్ట్ ఫోటోలు"
+            android:taskAffinity="com.anil.jarvis.procam"
+            android:screenOrientation="portrait" />
         <activity
             android:name=".PassportActivity"
             android:exported="false"

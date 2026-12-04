@@ -106,6 +106,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
     private TextureView tex;
     private Marks marks;
     private TextView autoLine, tipView, warnView, recView, levelChip, zoomHint, shutter, busyView, savedView, jzView;
+    private ProSmart smart; // 🪄 smart shooting (build 3)
     private ImageView thumb;
     private LinearLayout zoomRow, extRow, manualRow, seekBox;
     private TextView photoTab, videoTab, micBtn;
@@ -145,8 +146,10 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         video0 = getIntent().getBooleanExtra(EXTRA_VIDEO, false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        smart = new ProSmart(host());
         build();
         cam = new ProCam(this, tex, this);
+        cam.picker = smart::pickBurst; // (a burst keeps the eyes-open, sharp one)
         cam.set = set;
         cam.setZoom(set.zoom);
         int ext = p.sp.getInt(K_EXT, -2); // -2 = Jarvis picks; -1 = never Samsung's; ≥ 0 pinned
@@ -226,6 +229,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         destroyed = true;
         if (current == this) current = null;
         if (ear != null) ear.shutdown();
+        smart.close();
         cam.release();
         eye.shutdownNow();
         try { faces.close(); } catch (Exception ignored) {}
@@ -237,7 +241,14 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
 
     private void saveSettings() {
         set.zoom = cam.total();
-        p.sp.edit().putString(K_SET, set.toJson().toString()).apply();
+        ProShot.Settings keep = set;
+        if (smart != null && smart.refOn()) { // (a reference's light / colour / shutter are for that shot only)
+            keep = ProShot.Settings.fromJson(set.toJson());
+            keep.ev = 0;
+            keep.kelvin = 0;
+            keep.shutterNs = 0;
+        }
+        p.sp.edit().putString(K_SET, keep.toJson().toString()).apply();
     }
 
     private static JSONObject json(String s) {
@@ -280,6 +291,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         top.addView(icon(set.safety ? "🛟✓" : "🛟", v -> { set.safety = !set.safety; ((TextView) v).setText(set.safety ? "🛟✓" : "🛟"); toast(set.safety ? "🛟 సేఫ్టీ షాట్స్: ఒక్క నొక్కుకి 3, బెస్ట్ ఉంచుతాను" : "🛟 సేఫ్టీ షాట్స్ ఆఫ్"); }));
         View gap = new View(this);
         top.addView(gap, new LinearLayout.LayoutParams(0, 1, 1));
+        top.addView(icon("🪄", v -> smart.menu()));
         micBtn = icon("🎙️", v -> { if (ear != null && !cam.recording) ear.tap(); });
         top.addView(micBtn);
         top.addView(icon("⋯", v -> more()));
@@ -321,6 +333,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         LinearLayout.LayoutParams jl = new LinearLayout.LayoutParams(-2, -2);
         jl.topMargin = dp(6);
         under.addView(jzView, jl);
+        under.addView(smart.bar());
         root.addView(under, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         tipView = Ui.text(this, "", 16, Color.WHITE);
@@ -707,6 +720,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
     }
 
     @Override public void onSaved(Uri uri, boolean video, String note, Bitmap th) {
+        smart.saved(uri, video); // ✨ after-shot check / fix, 🖼️ side by side (build 3)
         lastUri = uri;
         lastVideo = video;
         if (th != null) thumb.setImageBitmap(th);
@@ -785,6 +799,9 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
                         } catch (Exception ignored) {}
                         ProShot.faceLight(k, px, w, h);
                     } else k.faces.addAll(last.faces);
+                    if (smart.wantsPose(!k.faces.isEmpty())) smart.see(small); // 🧍 bodies (build 3)
+                    smart.live(px, w, h, k);
+                    smart.scene(px, w, h, k);
                     boolean[] peak = null;
                     if (set.mode == ProShot.MODE_MANUAL && set.peaking) {
                         int sw = 112, sh = Math.max(1, h * sw / w);
@@ -884,6 +901,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
         // ✋ palm: two looks in a row → a 3-second timer
         if (palmUp) { palmHits++; if (palmHits >= 2 && now - palmSeenAt > 5000 && countdown == 0 && !cam.busy()) { palmSeenAt = now; palmHits = 0; startCountdown(3); } }
         else palmHits = 0;
+        smart.seen(k, now); // 🪄 poses, reference, director, friend mode
     }
 
     private void showTip(ProShot.Tip t) {
@@ -1227,6 +1245,33 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
 
     // ================================================================ 🎙️ voice ("Jarvis" here: the camera hears him)
 
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        smart.result(req, res, data);
+    }
+
+    /** What the 🪄 smart shooting may do with this screen. */
+    private ProSmart.Host host() {
+        return new ProSmart.Host() {
+            @Override public Activity act() { return ProCameraActivity.this; }
+            @Override public ProCam cam() { return cam; }
+            @Override public ProShot.Settings set() { return set; }
+            @Override public Prefs prefs() { return p; }
+            @Override public void shoot() { shootNow(); }
+            @Override public void countdown(int secs) { if (countdown == 0) startCountdown(secs); }
+            @Override public void say(String text) { ProCameraActivity.this.say(text, false); }
+            @Override public void toast(String text) { ProCameraActivity.this.toast(text); }
+            @Override public void zoom(float z) { setZoom(z); }
+            @Override public void applySet() { cam.set = set; cam.apply(); refreshRows(); }
+            @Override public void ext(int e) { pickExt(e); }
+            @Override public void video(boolean on) { if (!cam.recording) { cam.setMode(on ? ProCam.VIDEO : ProCam.PHOTO); tab(on); } }
+            @Override public float roll() { return flat ? 0 : roll - Math.round(roll / 90f) * 90f; }
+            @Override public float shake() { return shake; }
+            @Override public float still() { return still; }
+            @Override public void redraw() { marks.invalidate(); }
+        };
+    }
+
     private WorkshopVoice.Owner owner() {
         return new WorkshopVoice.Owner() {
             @Override public Activity screen() { return ProCameraActivity.this; }
@@ -1242,6 +1287,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
     private boolean heard(String said) {
         String w = said == null ? "" : said.toLowerCase(Locale.ROOT).replaceAll("[.,!?।]", " ").trim();
         if (w.isEmpty()) return true;
+        if (smart.heard(w)) return true;
         if (w.contains("ఎందుకు") || w.contains("why")) { explain(); return true; }
         if (has(w, "వీడియో", "video") && has(w, "మొదలు", "స్టార్ట్", "start", "తీయి", "రికార్డ్", "record")) {
             if (cam.mode() != ProCam.VIDEO) { cam.setMode(ProCam.VIDEO); tab(true); ui.postDelayed(this::toggleVideo, 900); } else if (!cam.recording) toggleVideo();
@@ -1391,6 +1437,7 @@ public class ProCameraActivity extends Activity implements ProCam.Listener, Sens
                 postInvalidateDelayed(40);
             }
             if (now - blinkAt < 140) { fill.setColor(0x99000000); c.drawRect(0, 0, W, H, fill); postInvalidateDelayed(40); }
+            if (smart != null) smart.draw(c, W, H);
         }
 
         private void drawArrow(Canvas c, int W, int H) {

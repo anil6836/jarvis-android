@@ -80,7 +80,9 @@ jobs:
             || { rm -f "$D/selfie_multiclass_256x256.tflite"; echo "::warning::People cut-out model not downloaded; the studio's background change is off in this build"; }
           curl -fsSL --retry 3 -o "$D/magic_touch.tflite" "https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/latest/magic_touch.tflite" \
             || { rm -f "$D/magic_touch.tflite"; echo "::warning::Tap cut-out model not downloaded; the studio's 'cut this thing' is off in this build"; }
-          for f in "$D"/*.tflite; do if [ -f "$f" ] && [ "$(stat -c %s "$f")" -lt 100000 ]; then echo "::warning::$f is too small, removed"; rm -f "$f"; fi; done
+          curl -fsSL --retry 3 -o "$D/pose_landmarker_lite.task" "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task" \
+            || { rm -f "$D/pose_landmarker_lite.task"; echo "::warning::Pose model not downloaded; the pro camera's pose tips are off in this build"; }
+          for f in "$D"/*.tflite "$D"/*.task; do if [ -f "$f" ] && [ "$(stat -c %s "$f")" -lt 100000 ]; then echo "::warning::$f is too small, removed"; rm -f "$f"; fi; done
           for p in ramabhadra/Ramabhadra-Regular mandali/Mandali-Regular gidugu/Gidugu-Regular suranna/Suranna-Regular tenaliramakrishna/TenaliRamakrishna-Regular \
                    mallanna/Mallanna-Regular ntr/NTR-Regular gurajada/Gurajada-Regular timmana/Timmana-Regular sirivennela/Sirivennela-Regular \
                    raviprakash/RaviPrakash-Regular lakkireddy/LakkiReddy-Regular; do

@@ -176,6 +176,10 @@ final class ProCam {
     private int want;
     private Shot shot;
 
+    /** (build 3) Picks one of a burst (eyes open, then sharp); −1 = keep the sharpest. Runs on the camera's worker. */
+    interface Picker { int pick(List<byte[]> jpgs); }
+    volatile Picker picker;
+
     // video
     private MediaRecorder rec;
     private ParcelFileDescriptor recFd;
@@ -801,7 +805,14 @@ final class ProCam {
                         my[i] = k.meanY; hi[i] = k.hi; lo[i] = k.lo; sh[i] = k.sharp;
                     }
                     if (s != null && s.safety) { pick = ProShot.bestLit(my, hi, lo); note = (note.isEmpty() ? "" : note + " · ") + "🛟 3 లో బెస్ట్ వెలుగు ఉంచాను"; }
-                    else { pick = ProShot.sharpest(sh); note = (note.isEmpty() ? "" : note + " · ") + "📸 3 లో బాగా షార్ప్‌గా ఉన్నది ఉంచాను"; }
+                    else {
+                        pick = ProShot.sharpest(sh);
+                        int byEyes = -1;
+                        Picker pk = picker;
+                        if (pk != null) try { byEyes = pk.pick(all); } catch (Throwable ignored) {}
+                        if (byEyes >= 0 && byEyes < n) pick = byEyes;
+                        note = (note.isEmpty() ? "" : note + " · ") + (byEyes >= 0 ? "📸 3 లో కళ్ళు తెరిచి, షార్ప్‌గా ఉన్నది ఉంచాను" : "📸 3 లో బాగా షార్ప్‌గా ఉన్నది ఉంచాను");
+                    }
                 }
                 byte[] out = all.get(pick);
                 if (s != null && s.digital > 1.01f) { // (no frames for adding: the one photo's middle made bigger)

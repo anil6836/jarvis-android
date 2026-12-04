@@ -51,6 +51,29 @@ final class StudioSee {
         return out;
     }
 
+    /** {how many faces, the lowest eyes-open chance (−1 unknown), the biggest smile chance (−1 unknown)}. */
+    static float[] eyes(Bitmap b) {
+        float[] out = {0, -1, -1};
+        FaceDetector d = FaceDetection.getClient(new FaceDetectorOptions.Builder()
+                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                .setMinFaceSize(0.08f)
+                .build());
+        try {
+            List<Face> fs = Tasks.await(d.process(InputImage.fromBitmap(b, 0)), 15, TimeUnit.SECONDS);
+            out[0] = fs.size();
+            for (Face f : fs) {
+                Float l = f.getLeftEyeOpenProbability(), r = f.getRightEyeOpenProbability(), s = f.getSmilingProbability();
+                if (l != null && r != null) { float e = Math.min(l, r); out[1] = out[1] < 0 ? e : Math.min(out[1], e); }
+                if (s != null) out[2] = Math.max(out[2], s);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            try { d.close(); } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
     /** The biggest face with its eyes, chin and how it looks (picture pixels), or null. */
     static StudioFx.Face passportFace(Bitmap b, Rect[] boxOut) {
         FaceDetector d = FaceDetection.getClient(new FaceDetectorOptions.Builder()
