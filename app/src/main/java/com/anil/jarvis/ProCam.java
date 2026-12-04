@@ -428,7 +428,7 @@ final class ProCam {
         android.hardware.camera2.params.ExtensionSessionConfiguration cfg = new android.hardware.camera2.params.ExtensionSessionConfiguration(ext, outs, command -> bg.post(command),
                 new android.hardware.camera2.CameraExtensionSession.StateCallback() {
                     @Override public void onConfigured(android.hardware.camera2.CameraExtensionSession s) {
-                        if (dev != d || my != token || !wanted) { s.close(); return; }
+                        if (dev != d || my != token || !wanted) { try { s.close(); } catch (Exception ignored) {} return; }
                         extSes = s;
                         sesExt = e0;
                         try { s.setRepeatingRequest(req.build(), command -> bg.post(command), new android.hardware.camera2.CameraExtensionSession.ExtensionCaptureCallback() {}); } catch (Exception ignored) {}
