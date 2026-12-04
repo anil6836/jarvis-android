@@ -48,12 +48,17 @@ import java.util.Random;
  * frame or card → words / stickers), and saves the result as a NEW JPEG in Pictures/Jarvis/studio (the original is
  * never touched; nothing of its place / GPS is copied). Screen size while he works; full size (up to ~12.6 MP, a
  * 50 / 200 MP photo is opened at 12.6 MP) when he saves. Telugu words are always drawn by the phone (our fonts).
+ * Build 4 (on-phone AI, ₹0): 🧽 / 🩹 healed pieces drawn over the photo, 😊 a light touch-up, 🌫️ portrait blur after
+ * the shot (the cut-out, and the depth model when he turns it on), 🔍 the save made bigger (up to 2×, ≤ 16 MP).
  */
 final class StudioRender {
     private StudioRender() {}
 
     static final int PREVIEW = 1600;
     static final long FULL_MAX = 12_600_000L;
+    static final long UP_MAX = 16_000_000L;
+    /** Written inside studio copies that had 😊 touch-up, so 🪪 passport photos refuse them (never a beautified face). */
+    static final String TOUCH_MARK = "JarvisStudioTouchUp";
     static final String FOLDER = "Jarvis/studio";
 
     // ================================================================ opening a photo
@@ -123,6 +128,38 @@ final class StudioRender {
         Mask(float[] m, int w, int h) { this.m = m; this.w = w; this.h = h; }
     }
 
+    /** What an edit needs besides the photo (each may be null): the cut-out, his background photo, healed pieces, the depth, the faces. */
+    static final class Aids {
+        Mask mask;
+        Bitmap bgPhoto;
+        List<Patch> patches;
+        Depth depth;
+        List<Skin> faces;
+
+        Aids() {}
+        Aids(Mask m, Bitmap bg) { mask = m; bgPhoto = bg; }
+    }
+
+    /** A healed piece: its pixels at (x, y) of the photo it was made from; see-through outside the hole. */
+    static final class Patch {
+        final int x, y;
+        final Bitmap bmp;
+        Patch(int x, int y, Bitmap b) { this.x = x; this.y = y; bmp = b; }
+    }
+
+    /** How near each part of the upright original is: w × h, 0..1, 1 = nearest (the phone's depth model). */
+    static final class Depth {
+        final float[] d;
+        final int w, h;
+        Depth(float[] d, int w, int h) { this.d = d; this.w = w; this.h = h; }
+    }
+
+    /** One face for 😊 (0..1 of the upright original; nobody is named): its box, eyes, mouth corners and bottom. */
+    static final class Skin {
+        float l, t, r, b, lx, ly, rx, ry, mlx, mly, mrx, mry, mbx, mby;
+        boolean eyes, mouth;
+    }
+
     static Matrix matrix(double[] g) {
         Matrix m = new Matrix();
         m.setValues(new float[]{(float) g[0], (float) g[1], (float) g[2], (float) g[3], (float) g[4], (float) g[5], 0, 0, 1});
@@ -136,6 +173,12 @@ final class StudioRender {
 
     /** dropSrc: src is recycled as soon as it is drawn (saving at full size: less memory). */
     static Bitmap render(Context c, Bitmap src, StudioDoc d, Mask mask, Bitmap bgPhoto, boolean full, boolean dropSrc) {
+        return render(c, src, d, new Aids(mask, bgPhoto), full, dropSrc);
+    }
+
+    /** The whole edit with its aids (healed pieces must be made from this same src: {@link #patches}). */
+    static Bitmap render(Context c, Bitmap src, StudioDoc d, Aids a, boolean full, boolean dropSrc) {
+        if (a == null) a = new Aids();
         int W = src.getWidth(), H = src.getHeight();
         double[] g = StudioFx.geometry(W, H, d.rot90, d.flip, d.deg, d.crop);
         int ow = (int) g[6], oh = (int) g[7];
@@ -144,10 +187,20 @@ final class StudioRender {
         cv.drawColor(Color.BLACK);
         Matrix m = matrix(g);
         cv.drawBitmap(src, m, smooth());
+        if (a.patches != null) for (Patch p : a.patches) {
+            if (p == null || p.bmp.isRecycled()) continue;
+            Matrix pm = new Matrix();
+            pm.setTranslate(p.x, p.y);
+            pm.postConcat(m);
+            cv.drawBitmap(p.bmp, pm, smooth());
+        }
         if (dropSrc) src.recycle();
-        if (!d.bg.isEmpty() && mask != null) background(c, out, d, mask, m, W, H, bgPhoto);
+        if (d.touch > 0.5f && a.faces != null && !a.faces.isEmpty()) touchUp(out, d.touch, a.faces, g, W, H);
+        if (!d.bg.isEmpty() && a.mask != null) background(c, out, d, a.mask, m, W, H, a.bgPhoto);
+        else if (d.portrait > 0.5f && a.mask != null) portrait(out, d, a, m, W, H);
         pixels(out, d.adj);
         for (StudioDoc.Hide h : d.hides) hide(out, g, W, H, h);
+        if (full && d.up2) { Bitmap big = upscale(out, UP_MAX); if (big != out) { out.recycle(); out = big; } }
         Bitmap fin = !d.card.isEmpty() ? card(out, d.card, full) : frame(out, d.frame);
         if (fin != out) out.recycle();
         layers(c, fin, d.layers);
@@ -201,14 +254,261 @@ final class StudioRender {
         out.setPixels(px, 0, bw, x0, y0, bw, bh);
     }
 
+    // ================================================================ 📱 build 4: healing, touch-up, portrait, bigger
+
+    /** The healed pieces for all strokes, one after another (each sees the earlier ones), made from src. */
+    static List<Patch> patches(Bitmap src, List<StudioDoc.Heal> heals, int maxSide) {
+        List<Patch> out = new ArrayList<>();
+        for (int i = 0; i < heals.size(); i++) {
+            Patch p = heal(src, out, heals.get(i), maxSide, 1000L + i * 7919L);
+            if (p != null) out.add(p);
+        }
+        return out;
+    }
+
+    /**
+     * One 🧽 / 🩹 stroke healed from src (with the earlier pieces in): the area around the stroke is worked on at most
+     * maxSide pixels; the result is a piece over the hole only. Null when nothing could be done.
+     */
+    static Patch heal(Bitmap src, List<Patch> before, StudioDoc.Heal h, int maxSide, long seed) {
+        int W = src.getWidth(), H = src.getHeight();
+        if (h.pts == null || h.pts.length < 2) return null;
+        float rPx = Math.max(1f, h.r * Math.max(W, H));
+        float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+        float[] pts = new float[h.pts.length & ~1];
+        for (int i = 0; i < pts.length; i += 2) {
+            pts[i] = h.pts[i] * W; pts[i + 1] = h.pts[i + 1] * H;
+            minX = Math.min(minX, pts[i]); maxX = Math.max(maxX, pts[i]); minY = Math.min(minY, pts[i + 1]); maxY = Math.max(maxY, pts[i + 1]);
+        }
+        float size = Math.max(maxX - minX, maxY - minY) + 2 * rPx;
+        boolean spot = "spot".equals(h.kind);
+        float margin = spot ? Math.max(size * 0.8f, Math.max(rPx * 4, 16)) : Math.max(size * 0.8f, Math.max(rPx * 6, 24));
+        int x0 = Math.max(0, (int) Math.floor(minX - rPx - margin)), y0 = Math.max(0, (int) Math.floor(minY - rPx - margin));
+        int x1 = Math.min(W, (int) Math.ceil(maxX + rPx + margin)), y1 = Math.min(H, (int) Math.ceil(maxY + rPx + margin));
+        int rw = x1 - x0, rh = y1 - y0;
+        if (rw < 6 || rh < 6) return null;
+        Bitmap reg = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(reg);
+        c.drawBitmap(src, new Rect(x0, y0, x1, y1), new Rect(0, 0, rw, rh), null);
+        if (before != null) for (Patch p : before) c.drawBitmap(p.bmp, p.x - x0, p.y - y0, smooth());
+        float k = Math.min(1f, maxSide / (float) Math.max(rw, rh));
+        int ww = Math.max(8, Math.round(rw * k)), wh = Math.max(8, Math.round(rh * k));
+        Bitmap wb = k < 1 ? Bitmap.createScaledBitmap(reg, ww, wh, true) : reg;
+        int[] px = new int[ww * wh];
+        wb.getPixels(px, 0, ww, 0, 0, ww, wh);
+        if (wb != reg) wb.recycle();
+        reg.recycle();
+        float sx = ww / (float) rw, sy = wh / (float) rh;
+        float[] wp = new float[pts.length];
+        for (int i = 0; i < pts.length; i += 2) { wp[i] = (pts[i] - x0) * sx; wp[i + 1] = (pts[i + 1] - y0) * sy; }
+        float wr = rPx * Math.min(sx, sy);
+        boolean[] hole = StudioHeal.strokeHole(ww, wh, wp, wr);
+        hole = StudioHeal.dilate(hole, ww, wh, Math.max(1, Math.round(wr * 0.15f)));
+        if (StudioHeal.count(hole) == 0) return null;
+        if (!StudioHeal.fill(px, ww, wh, hole, seed)) return null;
+        // see-through outside the hole, a soft 2-pixel edge
+        boolean[] grown = StudioHeal.dilate(hole, ww, wh, 2);
+        boolean[] one = StudioHeal.dilate(hole, ww, wh, 1);
+        float[] soft = new float[ww * wh];
+        for (int i = 0; i < soft.length; i++) soft[i] = one[i] ? 1 : 0;
+        soft = StudioAi.boxBlur(soft, ww, wh, 1);
+        int[] bb = StudioHeal.bbox(grown, ww, wh);
+        if (bb == null) return null;
+        int bw = bb[2] - bb[0], bh = bb[3] - bb[1];
+        int[] piece = new int[bw * bh];
+        for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
+            int i = (y + bb[1]) * ww + x + bb[0];
+            float al = hole[i] ? 1f : soft[i];
+            piece[y * bw + x] = (Math.round(StudioAi.clampf(al, 0, 1) * 255) << 24) | (px[i] & 0xFFFFFF);
+        }
+        Bitmap pb = Bitmap.createBitmap(piece, bw, bh, Bitmap.Config.ARGB_8888);
+        int px0 = x0 + (int) Math.floor(bb[0] / sx), py0 = y0 + (int) Math.floor(bb[1] / sy);
+        int pw = Math.max(1, Math.min(W - px0, Math.round(bw / sx))), ph = Math.max(1, Math.min(H - py0, Math.round(bh / sy)));
+        if (k < 1) { Bitmap big = Bitmap.createScaledBitmap(pb, pw, ph, true); pb.recycle(); pb = big; }
+        return new Patch(px0, py0, pb);
+    }
+
+    /** 😊 Each face's skin a little smoother and lighter (eyes, brows and mouth left as they are), through the cut / turn. */
+    static void touchUp(Bitmap out, float touch, List<Skin> faces, double[] g, int W, int H) {
+        float amount = StudioAi.clampf(touch, 0, 100) / 100f * 0.65f;
+        int ow = out.getWidth(), oh = out.getHeight();
+        Matrix m = matrix(g);
+        for (Skin f : faces) {
+            float fl = f.l * W, ft = f.t * H, fr = f.r * W, fb = f.b * H, fw = fr - fl, fh = fb - ft;
+            if (fw < 8 || fh < 8) continue;
+            float[] cs = {fl - fw * 0.12f, ft - fh * 0.15f, fr + fw * 0.12f, ft - fh * 0.15f, fl - fw * 0.12f, fb + fh * 0.08f, fr + fw * 0.12f, fb + fh * 0.08f};
+            m.mapPoints(cs);
+            float l = 1e9f, t = 1e9f, r = -1e9f, b = -1e9f;
+            for (int i = 0; i < 8; i += 2) { l = Math.min(l, cs[i]); r = Math.max(r, cs[i]); t = Math.min(t, cs[i + 1]); b = Math.max(b, cs[i + 1]); }
+            int x0 = Math.max(0, (int) Math.floor(l)), y0 = Math.max(0, (int) Math.floor(t)), x1 = Math.min(ow, (int) Math.ceil(r)), y1 = Math.min(oh, (int) Math.ceil(b));
+            int bw = x1 - x0, bh = y1 - y0;
+            if (bw < 24 || bh < 24) continue;
+            // the skin: an oval over the face, without the eyes, brows and mouth (drawn in the original's pixels, through the turn)
+            Bitmap mb = Bitmap.createBitmap(bw, bh, Bitmap.Config.ALPHA_8);
+            Canvas c = new Canvas(mb);
+            Matrix mm = new Matrix(m);
+            mm.postTranslate(-x0, -y0);
+            c.concat(mm);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setColor(Color.BLACK);
+            float cx = (fl + fr) / 2;
+            c.drawOval(new RectF(cx - fw * 0.47f, ft - fh * 0.06f, cx + fw * 0.47f, fb - fh * 0.02f), p);
+            p.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR));
+            if (f.eyes) {
+                float lx = f.lx * W, ly = f.ly * H, rx = f.rx * W, ry = f.ry * H;
+                float ed = (float) Math.max(fw * 0.2, Math.hypot(rx - lx, ry - ly));
+                for (float[] e : new float[][]{{lx, ly}, {rx, ry}}) {
+                    c.drawOval(new RectF(e[0] - ed * 0.31f, e[1] - ed * 0.18f, e[0] + ed * 0.31f, e[1] + ed * 0.17f), p);
+                    c.drawOval(new RectF(e[0] - ed * 0.36f, e[1] - ed * 0.47f, e[0] + ed * 0.36f, e[1] - ed * 0.22f), p);
+                }
+            } else {
+                c.drawRect(new RectF(fl + fw * 0.12f, ft + fh * 0.18f, fr - fw * 0.12f, ft + fh * 0.45f), p);
+            }
+            if (f.mouth) {
+                float a = Math.min(f.mlx, f.mrx) * W, z = Math.max(f.mlx, f.mrx) * W, my = (f.mly + f.mry) / 2 * H, bot = f.mby * H;
+                float mw = Math.max(z - a, fw * 0.25f);
+                c.drawOval(new RectF(a - mw * 0.14f, my - mw * 0.33f, z + mw * 0.14f, Math.max(bot, my) + mw * 0.12f), p);
+            } else {
+                c.drawRect(new RectF(fl + fw * 0.28f, ft + fh * 0.68f, fr - fw * 0.28f, ft + fh * 0.88f), p);
+            }
+            int rb = mb.getRowBytes();
+            byte[] al = new byte[rb * bh];
+            mb.copyPixelsToBuffer(ByteBuffer.wrap(al));
+            mb.recycle();
+            float[] mask = new float[bw * bh];
+            for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) mask[y * bw + x] = (al[y * rb + x] & 255) / 255f;
+            float faceOut = (float) Math.hypot(cs[2] - cs[0], cs[3] - cs[1]) / 1.24f;
+            mask = StudioAi.blur3(mask, bw, bh, Math.max(2, Math.round(faceOut / 36f)));
+            int[] px = new int[bw * bh];
+            out.getPixels(px, 0, bw, x0, y0, bw, bh);
+            StudioAi.smoothSkin(px, bw, bh, mask, amount, StudioAi.skinRadius(faceOut));
+            out.setPixels(px, 0, bw, x0, y0, bw, bh);
+        }
+    }
+
+    /**
+     * 🌫️ Portrait blur after the shot: the kept person / thing sharp, the rest blurred from the rest only (no halo); with
+     * the depth model, things nearer the kept one get less blur and farther ones more (two blur sizes mixed).
+     */
+    static void portrait(Bitmap out, StudioDoc d, Aids a, Matrix m, int W, int H) {
+        int ow = out.getWidth(), oh = out.getHeight();
+        int[] rbo = new int[1];
+        byte[] al = through(a.mask.m, a.mask.w, a.mask.h, m, W, H, ow, oh, rbo);
+        int rb = rbo[0];
+        boolean useDepth = d.pDepth && a.depth != null;
+        byte[] dep = null;
+        int drb = 0;
+        if (useDepth) { dep = through(a.depth.d, a.depth.w, a.depth.h, m, W, H, ow, oh, rbo); drb = rbo[0]; }
+        float R = StudioAi.blurRadius(d.portrait, ow, oh);
+        int s = Math.max(1, (int) Math.floor(R / 6f));
+        int sw = (ow + s - 1) / s, sh = (oh + s - 1) / s, n = sw * sh;
+        int[] small = new int[n];
+        float[] keep = new float[n], dsm = useDepth ? new float[n] : null;
+        int[] rows = new int[ow * s];
+        for (int sy = 0; sy < sh; sy++) {
+            int y0 = sy * s, nr = Math.min(s, oh - y0);
+            out.getPixels(rows, 0, ow, 0, y0, ow, nr);
+            for (int sx = 0; sx < sw; sx++) {
+                int x0 = sx * s, nc = Math.min(s, ow - x0);
+                long r = 0, g = 0, b = 0, kk = 0, dd = 0;
+                for (int y = 0; y < nr; y++) for (int x = 0; x < nc; x++) {
+                    int c = rows[y * ow + x0 + x];
+                    r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255;
+                    kk += al[(y0 + y) * rb + x0 + x] & 255;
+                    if (useDepth) dd += dep[(y0 + y) * drb + x0 + x] & 255;
+                }
+                int cnt = nr * nc, i = sy * sw + sx;
+                small[i] = 0xFF000000 | ((int) (r / cnt) << 16) | ((int) (g / cnt) << 8) | (int) (b / cnt);
+                keep[i] = kk / (255f * cnt);
+                if (useDepth) dsm[i] = dd / (255f * cnt);
+            }
+        }
+        float[] wgt = new float[n];
+        for (int i = 0; i < n; i++) { float v = 1 - keep[i]; wgt[i] = v * v; }
+        int rs = Math.max(1, Math.round(R / s));
+        int[] far = StudioAi.blurBackground(small, wgt, sw, sh, rs);
+        int[] near = useDepth ? StudioAi.blurBackground(small, wgt, sw, sh, Math.max(1, Math.round(rs * 0.4f))) : null;
+        float subj = useDepth ? StudioAi.subjectDepth(dsm, keep) : -1;
+        final int BAND = 128;
+        int[] buf = new int[ow * BAND];
+        for (int y0 = 0; y0 < oh; y0 += BAND) {
+            int nr = Math.min(BAND, oh - y0);
+            out.getPixels(buf, 0, ow, 0, y0, ow, nr);
+            for (int y = 0; y < nr; y++) {
+                int yy = y0 + y;
+                float fy = (yy + 0.5f) / s - 0.5f;
+                for (int x = 0; x < ow; x++) {
+                    float k = 1 - (al[yy * rb + x] & 255) / 255f;
+                    if (useDepth) k *= StudioAi.depthAmount((dep[yy * drb + x] & 255) / 255f, subj);
+                    if (k <= 0.004f) continue;
+                    int i = y * ow + x;
+                    float fx = (x + 0.5f) / s - 0.5f;
+                    int b2 = StudioAi.sample(far, sw, sh, fx, fy);
+                    if (near == null) buf[i] = StudioAi.mix(buf[i], b2, k);
+                    else {
+                        int b1 = StudioAi.sample(near, sw, sh, fx, fy);
+                        buf[i] = k < 0.5f ? StudioAi.mix(buf[i], b1, k * 2) : StudioAi.mix(b1, b2, (k - 0.5f) * 2);
+                    }
+                }
+            }
+            out.setPixels(buf, 0, ow, 0, y0, ow, nr);
+        }
+    }
+
+    /** 🔍 The picture made bigger (up to 2×, ≤ max pixels; Catmull-Rom, then a gentle sharpening). Same bitmap when not worth it. */
+    static Bitmap upscale(Bitmap in, long max) {
+        int w = in.getWidth(), h = in.getHeight();
+        double f = StudioAi.upFactor(w, h, max);
+        if (f <= 1) return in;
+        int nw = (int) Math.round(w * f), nh = (int) Math.round(h * f);
+        int[] px = new int[w * h];
+        in.getPixels(px, 0, w, 0, 0, w, h);
+        Bitmap out = Bitmap.createBitmap(nw, nh, Bitmap.Config.ARGB_8888);
+        StudioAi.Resizer rz = new StudioAi.Resizer(px, w, h, nw, nh);
+        final int BAND = 128;
+        int[] buf = new int[nw * BAND];
+        for (int y0 = 0; y0 < nh; y0 += BAND) {
+            int y1 = Math.min(nh, y0 + BAND);
+            rz.rows(y0, y1, buf);
+            out.setPixels(buf, 0, nw, 0, y0, nw, y1 - y0);
+        }
+        StudioFx.Adj a = new StudioFx.Adj();
+        a.sharp = 28;
+        pixels(out, a);
+        return out;
+    }
+
+    /** The JPEG with a short note inside (a COM segment right after the start). */
+    static byte[] mark(byte[] jpg, String text) {
+        if (jpg == null || jpg.length < 4 || (jpg[0] & 255) != 0xFF || (jpg[1] & 255) != 0xD8) return jpg;
+        byte[] t = text.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        int len = t.length + 2;
+        byte[] o = new byte[jpg.length + 2 + len];
+        o[0] = (byte) 0xFF; o[1] = (byte) 0xD8; o[2] = (byte) 0xFF; o[3] = (byte) 0xFE; o[4] = (byte) (len >> 8); o[5] = (byte) len;
+        System.arraycopy(t, 0, o, 6, t.length);
+        System.arraycopy(jpg, 2, o, 6 + t.length, jpg.length - 2);
+        return o;
+    }
+
+    /** A studio copy that had 😊 touch-up (its note is in the first bytes). */
+    static boolean touched(Context c, Uri u) {
+        try (InputStream in = c.getContentResolver().openInputStream(u)) {
+            if (in == null) return false;
+            byte[] b = new byte[4096];
+            int n = 0, k;
+            while (n < b.length && (k = in.read(b, n, b.length - n)) > 0) n += k;
+            return new String(b, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1).contains(TOUCH_MARK);
+        } catch (Exception e) { return false; }
+    }
+
     // ================================================================ ✂️ a new background
 
-    static void background(Context c, Bitmap out, StudioDoc d, Mask mask, Matrix m, int W, int H, Bitmap bgPhoto) {
-        int ow = out.getWidth(), oh = out.getHeight();
+    /** A 0..1 map (mw × mh over the upright original) through the cut / turn: one byte per output pixel, rows of rowBytes[0]. */
+    static byte[] through(float[] map, int mw, int mh, Matrix m, int W, int H, int ow, int oh, int[] rowBytes) {
         Bitmap a = Bitmap.createBitmap(ow, oh, Bitmap.Config.ALPHA_8);
-        Bitmap mb = maskBitmap(mask);
+        Bitmap mb = maskBitmap(new Mask(map, mw, mh));
         Matrix mm = new Matrix();
-        mm.setScale(W / (float) mask.w, H / (float) mask.h);
+        mm.setScale(W / (float) mw, H / (float) mh);
         mm.postConcat(m);
         new Canvas(a).drawBitmap(mb, mm, smooth());
         mb.recycle();
@@ -216,6 +516,15 @@ final class StudioRender {
         byte[] al = new byte[rb * oh];
         a.copyPixelsToBuffer(ByteBuffer.wrap(al));
         a.recycle();
+        rowBytes[0] = rb;
+        return al;
+    }
+
+    static void background(Context c, Bitmap out, StudioDoc d, Mask mask, Matrix m, int W, int H, Bitmap bgPhoto) {
+        int ow = out.getWidth(), oh = out.getHeight();
+        int[] rbo = new int[1];
+        byte[] al = through(mask.m, mask.w, mask.h, m, W, H, ow, oh, rbo);
+        int rb = rbo[0];
         Bitmap bg = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888);
         paintBackground(new Canvas(bg), d.bg, ow, oh, out, bgPhoto);
         final int BAND = 256;

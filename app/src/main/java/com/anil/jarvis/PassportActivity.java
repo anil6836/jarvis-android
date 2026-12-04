@@ -280,6 +280,11 @@ public class PassportActivity extends Activity {
         outJpg = null;
         work.execute(() -> {
             try {
+                if (!sign && StudioRender.touched(this, uri)) { // (a 😊 touched-up studio copy: never a beautified face here)
+                    ui.post(() -> { busy(null); src = null; face = null; info.setText(""); toast("😊 టచ్-అప్ చేసిన ఫోటో");
+                        checksView.setText("❌ ఈ ఫోటోకి స్టూడియోలో 😊 టచ్-అప్ చేశారు. పాస్‌పోర్ట్ / వీసా / ఫారమ్ ఫోటోకి ముఖం మార్చని అసలు ఫోటోనే వాడాలి: వేరే ఫోటో ఎంచుకోండి."); });
+                    return;
+                }
                 Bitmap s = StudioRender.decode(this, uri, sign ? 4_000_000L : StudioRender.FULL_MAX);
                 if (sign) { ui.post(() -> { src = s; busy(null); make(); }); return; }
                 Bitmap small = s;

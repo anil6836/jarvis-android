@@ -35,6 +35,8 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -53,11 +55,14 @@ import java.util.concurrent.Executors;
  * after, 🖨️ real-size print, 🪪 passport photos (its own screen), 🧩 collage. Every step ↶ / ↷; 🗣️ every tool by
  * voice. The original is never changed: 💾 makes a new photo in Pictures/Jarvis/studio, with no place (GPS) in it.
  * IDs / certificates / bills are not edited (only cut / turned / hidden).
+ * Build 4 (📱 on-phone AI, ₹0, nothing leaves the phone): 🌫️ portrait blur after the shot, 🧽 erase small things by
+ * finger, 🩹 spots / scratches, 🔍 the save made bigger (up to 2×), 🧠 advice when a photo opens (one-tap fixes),
+ * 😊 a light, natural touch-up (never for 🪪 passport photos: such copies are refused there), 🎞️ 3D photo.
  */
 public class StudioActivity extends Activity implements StudioView.Listener {
     static final String EXTRA_URI = "uri", EXTRA_TOOL = "tool";
     private static final int REQ_PICK = 31, REQ_MANY = 32, REQ_BG = 33, REQ_PERM = 34;
-    private static final String K_FAVS = "studio_favs", K_MINE = "studio_mylooks";
+    private static final String K_FAVS = "studio_favs", K_MINE = "studio_mylooks", K_ADVICE = "studio_advice";
 
     /** Open the studio (u = a photo to edit, or null for its home); tool = "passport" / "print" / "collage" / "card" / "sign" / … */
     static void open(Context c, Uri u, String tool) {
@@ -88,6 +93,17 @@ public class StudioActivity extends Activity implements StudioView.Listener {
     private boolean dirty;
     private int renderToken;
     private Bitmap[] lookThumbs;
+
+    // 📱 build 4
+    private volatile Map<String, StudioRender.Patch> patchCache = new HashMap<>();
+    private StudioRender.Depth depth;
+    private List<StudioRender.Skin> faces;
+    private boolean facesBusy, healBusy;
+    private List<StudioAi.Advice> advice;
+    private StudioFx.Fix adviceFix;
+    private int brushSize = 1;
+    private String pointFor = "bg";
+    private int[] origSize = {0, 0};
 
     // collage
     private final List<Uri> collageUris = new ArrayList<>();
@@ -176,7 +192,8 @@ public class StudioActivity extends Activity implements StudioView.Listener {
     }
 
     @Override public void onBackPressed() {
-        if (tool.equals("crop") || tool.equals("hide") || tool.equals("compare") || tool.equals("point")) { tool("fix"); return; }
+        if (tool.equals("point")) { tool(pointFor.equals("portrait") ? "portrait" : "bg"); return; }
+        if (tool.equals("crop") || tool.equals("hide") || tool.equals("compare") || tool.equals("erase") || tool.equals("spot")) { tool("fix"); return; }
         if (collage) { collage = false; showHome(); return; }
         if (uri != null) {
             if (dirty) { ask("మార్పులు సేవ్ చేయలేదు. సేవ్ చేయాలా?", "💾 సేవ్", () -> save(false, this::closePhoto), "వద్దు", this::closePhoto); return; }
@@ -358,7 +375,8 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         GridLayout g = new GridLayout(this);
         g.setColumnCount(2);
         String[][] tiles = {{"🪪", "పాస్‌పోర్ట్ / ఫారమ్ ఫోటో", "passport"}, {"🖨️", "ప్రింట్ (అసలు సైజు)", "print"}, {"🧩", "కొలాజ్ (2–9 ఫోటోలు)", "collage"},
-                {"🎉", "శుభాకాంక్షల కార్డు", "card"}, {"🧍", "నేపథ్యం మార్చు", "bg"}, {"🙈", "ముఖం / నంబర్ దాచు", "hide"}, {"✍️", "సంతకం క్లీనర్", "sign"}, {"🎨", "లుక్స్ (రంగుల శైలి)", "looks"}};
+                {"🎉", "శుభాకాంక్షల కార్డు", "card"}, {"🧍", "నేపథ్యం మార్చు", "bg"}, {"🙈", "ముఖం / నంబర్ దాచు", "hide"}, {"✍️", "సంతకం క్లీనర్", "sign"}, {"🎨", "లుక్స్ (రంగుల శైలి)", "looks"},
+                {"🌫️", "పోర్ట్రెయిట్ బ్లర్", "portrait"}, {"🧽", "చిన్న వస్తువు చెరుపు", "erase"}, {"🩹", "మచ్చలు / గీతలు", "spot"}, {"🔍", "2× పెద్దది", "big"}};
         int W = (getResources().getDisplayMetrics().widthPixels - dp(28 + 12)) / 2;
         for (String[] t : tiles) {
             LinearLayout tile = new LinearLayout(this);
@@ -375,7 +393,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         }
         homeBox.addView(g);
         recent();
-        TextView n = Ui.text(this, "🔒 అసలు ఫోటో ఎప్పుడూ మారదు: మార్చినది కొత్త కాపీగా Pictures/Jarvis/studio లో వస్తుంది (లొకేషన్ / GPS లేకుండా). అంతా ఫోన్‌లోనే, ఖర్చు లేదు.\n"
+        TextView n = Ui.text(this, "🔒 అసలు ఫోటో ఎప్పుడూ మారదు: మార్చినది కొత్త కాపీగా Pictures/Jarvis/studio లో వస్తుంది (లొకేషన్ / GPS లేకుండా). అంతా ఫోన్‌లోనే, ఖర్చు లేదు (📱 ఫోన్ AI కూడా).\n"
                 + "🗣️ \"వెలుగు పెంచు\", \"నలుపు తెలుపు\", \"ముఖాలు దాచు\", \"పాస్‌పోర్ట్ ఫోటో\", \"సేవ్\" అని చెప్పొచ్చు.\n"
                 + "📄 ఆధార్ / సర్టిఫికెట్ / బిల్లు లాంటి పత్రాలు ఇక్కడ మార్చను (కట్, తిప్పడం, దాచడం మాత్రమే).", 12, Ui.MUTED);
         n.setPadding(dp(4), dp(14), dp(4), 0);
@@ -506,6 +524,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
                     if (fb == null) { toast("ఆ ఫోటో తెరవలేకపోయాను"); return; }
                     bgPhoto = fb;
                     doc.bg = "photo";
+                    doc.portrait = 0;
                     doc.bgPhoto = bgPhotoUri.toString();
                     commit();
                     refresh();
@@ -524,6 +543,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
             try { b = StudioRender.decode(this, u, (long) StudioRender.PREVIEW * StudioRender.PREVIEW * 3 / 4); }
             catch (Exception e) { ui.post(() -> { busy(null); toast("ఈ ఫోటో తెరవలేకపోయాను"); }); return; }
             final Bitmap fb = b;
+            final int[] os = StudioRender.size(this, u);
             ui.post(() -> {
                 busy(null);
                 if (destroyed) return;
@@ -541,6 +561,15 @@ public class StudioActivity extends Activity implements StudioView.Listener {
                 savedUri = null;
                 dirty = false;
                 lookThumbs = null;
+                patchCache = new HashMap<>();
+                depth = null;
+                faces = null;
+                facesBusy = false;
+                healBusy = false;
+                advice = null;
+                adviceFix = null;
+                pointFor = "bg";
+                origSize = os;
                 showEditor();
                 String t = thenTool == null || thenTool.isEmpty() ? "fix" : thenTool;
                 if (t.equals("print")) { tool("fix"); print(); }
@@ -548,6 +577,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
                 else tool(t);
                 refresh();
                 checkDocument();
+                advise(true);
             });
         });
     }
@@ -597,8 +627,9 @@ public class StudioActivity extends Activity implements StudioView.Listener {
     }
 
     private static final String[][] TOOLS = {{"fix", "✨ సరిచేయి"}, {"crop", "✂️ కట్ & తిప్పు"}, {"adjust", "🎚️ వెలుగు-రంగు"}, {"looks", "🎨 లుక్స్"},
+            {"portrait", "🌫️ పోర్ట్రెయిట్"}, {"erase", "🧽 చెరుపు"}, {"spot", "🩹 మచ్చలు"}, {"touch", "😊 టచ్-అప్"}, {"big", "🔍 2× పెద్దది"},
             {"text", "🔤 అక్షరాలు"}, {"sticker", "😀 స్టిక్కర్లు"}, {"frame", "🖼️ ఫ్రేమ్"}, {"card", "🎉 కార్డు"}, {"bg", "🧍 నేపథ్యం"},
-            {"hide", "🙈 దాచు"}, {"compare", "↔️ పోల్చు"}, {"print", "🖨️ ప్రింట్"}, {"passport", "🪪 పాస్‌పోర్ట్"}};
+            {"hide", "🙈 దాచు"}, {"compare", "↔️ పోల్చు"}, {"photo3d", "🎞️ 3D ఫోటో"}, {"print", "🖨️ ప్రింట్"}, {"passport", "🪪 పాస్‌పోర్ట్"}};
 
     private void tabs() {
         tabs.removeAllViews();
@@ -609,6 +640,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
                 if (!allowed(t[0])) { toast("📄 పత్రంలో ఇది చేయను"); return; }
                 if (t[0].equals("print")) { print(); return; }
                 if (t[0].equals("passport")) { PassportActivity.open(this, uri, false); return; }
+                if (t[0].equals("photo3d")) { photo3d(); return; }
                 tool(t[0]);
             });
             if (!ok) c.setAlpha(0.35f);
@@ -625,17 +657,26 @@ public class StudioActivity extends Activity implements StudioView.Listener {
             case "crop": view.mode(StudioView.CROP); break;
             case "hide": view.mode(StudioView.HIDE); break;
             case "compare": view.mode(StudioView.COMPARE); makeBefore(); break;
-            case "point": view.mode(StudioView.POINT); view.hint("👆 కట్ చేయాల్సిన వస్తువు మీద నొక్కండి"); break;
+            case "point": view.mode(StudioView.POINT); view.hint(pointFor.equals("portrait") ? "👆 షార్ప్‌గా ఉండాల్సిన వస్తువు మీద నొక్కండి" : "👆 కట్ చేయాల్సిన వస్తువు మీద నొక్కండి"); break;
+            case "erase": case "spot":
+                view.mode(StudioView.PAINT);
+                view.brush(brushPx());
+                view.hint(tool.equals("spot") ? "🩹 మచ్చ మీద నొక్కండి / గీత మీద గీయండి" : "🧽 తీసేయాల్సినదాని మీద రంగు వేయండి");
+                break;
             default: view.mode(StudioView.EDIT);
         }
+        if (tool.equals("touch") && faces == null) findSkin();
         if (!tool.equals("text") && !tool.equals("sticker")) view.select(-1);
         if (tool.equals("looks") && !was.equals("looks")) lookThumbs = null; // (small pictures of the edit as it is now)
         tabs();
         panel();
-        boolean framesChange = was.equals("crop") || was.equals("hide") || was.equals("point") || tool.equals("crop") || tool.equals("hide") || tool.equals("point");
+        boolean framesChange = onPhoto(was) || onPhoto(tool);
         if (framesChange) refresh();
         else if (tool.equals("hide")) showBoxes();
     }
+
+    /** Tools that work on the photo itself (no frame / card on the screen). */
+    private static boolean onPhoto(String t) { return t.equals("crop") || t.equals("hide") || t.equals("point") || t.equals("erase") || t.equals("spot"); }
 
     // ================================================================ undo / redo / changes
 
@@ -686,7 +727,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         StudioDoc d = doc.copy();
         d.layers.clear();
         if (tool.equals("crop")) { d.crop = new double[]{0, 0, 1, 1}; d.hides.clear(); d.frame = ""; d.card = ""; }
-        if (tool.equals("hide") || tool.equals("point")) { d.frame = ""; d.card = ""; } // (taps / boxes are on the photo itself)
+        if (tool.equals("hide") || tool.equals("point") || tool.equals("erase") || tool.equals("spot")) { d.frame = ""; d.card = ""; } // (taps / boxes / strokes are on the photo itself)
         return d;
     }
 
@@ -699,11 +740,26 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         final StudioRender.Mask mk = key == null ? null : masks.get(key);
         final Bitmap bgp = bgPhoto;
         if (key != null && mk == null) { makeMask(d.cut, d.tapX, d.tapY, this::refresh); return; }
+        final StudioRender.Aids aids = new StudioRender.Aids(mk, bgp);
+        aids.depth = depth;
+        aids.faces = faces;
+        final Map<String, StudioRender.Patch> cache = patchCache;
         work.execute(() -> {
             Bitmap b;
-            try { b = StudioRender.render(this, s, d, mk, bgp, false); } catch (Throwable t) { ui.post(() -> line("చూపించలేకపోయాను: " + t.getClass().getSimpleName())); return; }
+            try {
+                if (!d.heals.isEmpty()) aids.patches = cachedPatches(s, d.heals, cache);
+                b = StudioRender.render(this, s, d, aids, false, false);
+            } catch (Throwable t) {
+                ui.post(() -> { if (healBusy) { healBusy = false; busy(null); } line("చూపించలేకపోయాను: " + t.getClass().getSimpleName()); });
+                return;
+            }
             final Bitmap fb = b;
             ui.post(() -> {
+                if (healBusy && my == renderToken) {
+                    healBusy = false;
+                    busy(null);
+                    line(tool.equals("spot") ? "🩹 సరిచేశాను. నచ్చకపోతే ↶" : "🧽 చెరిపాను. నచ్చకపోతే ↶ (పెద్దవి బిల్డ్ 5 AI తో బాగుంటాయి)");
+                }
                 if (my != renderToken || destroyed) { fb.recycle(); return; }
                 Bitmap old = base;
                 base = fb;
@@ -715,8 +771,25 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         });
     };
 
+    /** The healed pieces for the screen picture, each made once (worker thread). */
+    private static List<StudioRender.Patch> cachedPatches(Bitmap s, List<StudioDoc.Heal> heals, Map<String, StudioRender.Patch> cache) {
+        List<StudioRender.Patch> out = new ArrayList<>();
+        StringBuilder key = new StringBuilder();
+        for (int i = 0; i < heals.size(); i++) {
+            key.append(heals.get(i).key()).append('|');
+            String k = key.toString();
+            StudioRender.Patch p;
+            synchronized (cache) {
+                if (cache.containsKey(k)) p = cache.get(k);
+                else { p = StudioRender.heal(s, out, heals.get(i), 640, 1000L + i * 7919L); cache.put(k, p); }
+            }
+            if (p != null) out.add(p);
+        }
+        return out;
+    }
+
     private String maskKey(StudioDoc d) {
-        if (d.bg.isEmpty() || d.cut.isEmpty()) return null;
+        if (d.cut.isEmpty() || (d.bg.isEmpty() && d.portrait <= 0.5f)) return null;
         return d.cut.equals("thing") ? String.format(Locale.ROOT, "thing@%.3f,%.3f", d.tapX, d.tapY) : "person";
     }
 
@@ -756,7 +829,12 @@ public class StudioActivity extends Activity implements StudioView.Listener {
             case "frame": framePanel(); break;
             case "card": cardPanel(); break;
             case "bg": bgPanel(); break;
-            case "point": note(panel, "👆 ఫోటోలో కట్ చేయాల్సిన వస్తువు మీద ఒకసారి నొక్కండి. (మనుషులకి 🧍 బటన్ బాగా పనిచేస్తుంది)"); add(row(panel), chip("✕ వద్దు", false, v -> tool("bg"))); break;
+            case "portrait": portraitPanel(); break;
+            case "erase": healPanel(false); break;
+            case "spot": healPanel(true); break;
+            case "touch": touchPanel(); break;
+            case "big": bigPanel(); break;
+            case "point": note(panel, "👆 ఫోటోలో " + (pointFor.equals("portrait") ? "షార్ప్‌గా ఉండాల్సిన" : "కట్ చేయాల్సిన") + " వస్తువు మీద ఒకసారి నొక్కండి. (మనుషులకి 🧍 బటన్ బాగా పనిచేస్తుంది)"); add(row(panel), chip("✕ వద్దు", false, v -> tool(pointFor.equals("portrait") ? "portrait" : "bg"))); break;
             case "hide": hidePanel(); break;
             case "compare": comparePanel(); break;
             default: fixPanel();
@@ -766,6 +844,19 @@ public class StudioActivity extends Activity implements StudioView.Listener {
     // ---- ✨ one touch
 
     private void fixPanel() {
+        if (advice != null && !advice.isEmpty() && docLock == null) {
+            StringBuilder b = new StringBuilder("🧠 ");
+            for (int i = 0; i < advice.size(); i++) b.append(i == 0 ? "" : " · ").append(advice.get(i).text);
+            TextView t = note(panel, b.toString());
+            t.setTextColor(Ui.GOLD);
+            LinearLayout ar = row(panel);
+            TextView all = chip("✅ అన్నీ సరిచేయి", false, v -> applyAdvice(null));
+            all.setBackground(Ui.round(this, Ui.GOLD, 0, 999));
+            all.setTextColor(Ui.GOLD_INK);
+            add(ar, all);
+            for (StudioAi.Advice a : advice) add(ar, chip(fixName(a.id), false, v -> applyAdvice(a.id)));
+            add(ar, chip("✕", false, v -> { advice = null; panel(); }));
+        }
         LinearLayout r = row(panel);
         TextView go = chip("✨ ఒక్క టచ్ సరిచేయి", false, v -> oneTouch());
         go.setTextSize(15);
@@ -779,6 +870,10 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         add(r2, chip("🌫️ గింజలు తగ్గించు", doc.adj.noise >= 40, v -> { doc.adj.noise = doc.adj.noise >= 40 ? 0 : 50; commit(); refresh(); panel(); }));
         add(r2, chip("↺ సరిచేసినవి తీసేయి", false, v -> { int look = doc.adj.look; float amt = doc.adj.lookAmt; doc.adj = new StudioFx.Adj(); doc.adj.look = look; doc.adj.lookAmt = amt; commit(); refresh(); panel(); line(""); }));
         note(panel, "✨ ఫోటోనే చూసి వెలుగు, కాంట్రాస్ట్, రంగు, గింజలు, పదును సెట్ చేస్తాను. నచ్చకపోతే ↶ లేదా 🎚️ లో మార్చుకోండి. (బాగా పాడైన / చాలా మసక ఫోటోలు AI తో బిల్డ్ 5 లో)");
+        boolean on = p.sp.getBoolean(K_ADVICE, true);
+        LinearLayout r3 = row(panel);
+        add(r3, chip(on ? "🧠 తెరవగానే సలహా: ఆన్" : "🧠 తెరవగానే సలహా: ఆఫ్", on, v -> { p.sp.edit().putBoolean(K_ADVICE, !on).apply(); panel(); }));
+        if (advice == null || advice.isEmpty()) add(r3, chip("🧠 ఇప్పుడు సలహా చెప్పు", false, v -> advise(false)));
     }
 
     private void oneTouch() {
@@ -1186,7 +1281,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         boolean cut = !doc.cut.isEmpty() && maskKey(withBg()) != null && masks.containsKey(maskKey(withBg()));
         LinearLayout r = row(panel);
         add(r, chip("🧍 మనిషిని కట్ చేయి", doc.cut.equals("person"), v -> startCut("person", -1, -1)));
-        add(r, chip("👆 వస్తువును కట్ చేయి", doc.cut.equals("thing"), v -> tool("point")));
+        add(r, chip("👆 వస్తువును కట్ చేయి", doc.cut.equals("thing"), v -> { pointFor = "bg"; tool("point"); }));
         if (!doc.bg.isEmpty()) add(r, chip("↺ అసలు నేపథ్యం", false, v -> { doc.bg = ""; commit(); refresh(); panel(); }));
         if (!cut) {
             note(panel, "ముందు ఎవరిని / దేన్ని ఉంచాలో ఎంచుకోండి. ఫోన్‌లోనే కట్ చేస్తుంది (₹0, నెట్ వద్దు). జుట్టు అంచుల దగ్గర కొంచెం తేడా రావొచ్చు.");
@@ -1196,13 +1291,17 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         for (Object[] k : StudioRender.COLOURS) {
             String id = String.format(Locale.ROOT, "color:#%06X", ((Integer) k[1]) & 0xFFFFFF);
             boolean on = doc.bg.equalsIgnoreCase(id) || (doc.bg.equals("white") && ((Integer) k[1]) == 0xFFFFFFFF);
-            add(c, chip((String) k[0], on, v -> { doc.bg = id; commit(); refresh(); panel(); }));
+            add(c, chip((String) k[0], on, v -> setBg(id)));
         }
         LinearLayout a = row(panel);
-        add(a, chip("🌫️ వెనకాల బ్లర్", doc.bg.equals("blur"), v -> { doc.bg = "blur"; commit(); refresh(); panel(); }));
+        add(a, chip("🌫️ వెనకాల బ్లర్", doc.bg.equals("blur"), v -> setBg("blur")));
         add(a, chip("🖼️ నా ఫోటో", doc.bg.equals("photo"), v -> pick(REQ_BG, false)));
-        for (String[] k : StudioRender.ARTS) add(a, chip("✨ " + k[1], doc.bg.equals("art:" + k[0]), v -> { doc.bg = "art:" + k[0]; commit(); refresh(); panel(); }));
+        for (String[] k : StudioRender.ARTS) add(a, chip("✨ " + k[1], doc.bg.equals("art:" + k[0]), v -> setBg("art:" + k[0])));
+        if (doc.bg.equals("blur")) note(panel, "🌫️ మెల్లగా, కావలసినంత మసక కావాలంటే 🌫️ పోర్ట్రెయిట్ టూల్ వాడండి.");
     }
+
+    /** A new background (the portrait blur goes: one or the other). */
+    private void setBg(String id) { doc.bg = id; doc.portrait = 0; commit(); refresh(); panel(); }
 
     private StudioDoc withBg() { StudioDoc d = doc.copy(); if (d.bg.isEmpty()) d.bg = "white"; return d; }
 
@@ -1213,6 +1312,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         doc.tapY = y;
         makeMask(kind, x, y, () -> {
             if (doc.bg.isEmpty()) doc.bg = "white";
+            doc.portrait = 0;
             commit();
             if (!tool.equals("bg")) tool("bg");
             refresh();
@@ -1235,7 +1335,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
             final String fe = err;
             ui.post(() -> {
                 busy(null);
-                if (fm == null) { toast("✂️ " + fe); doc.cut = ""; if (doc.bg.isEmpty()) panel(); else { doc.bg = ""; refresh(); panel(); } return; }
+                if (fm == null) { toast("✂️ " + fe); doc.cut = ""; doc.portrait = 0; if (doc.bg.isEmpty()) panel(); else { doc.bg = ""; refresh(); panel(); } return; }
                 masks.put(key, fm);
                 then.run();
             });
@@ -1248,6 +1348,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         double[] g = StudioFx.geometry(src.getWidth(), src.getHeight(), doc.rot90, doc.flip, doc.deg, doc.crop);
         double[] s = StudioFx.map(StudioFx.invert(g), x * g[6], y * g[7]);
         float sx = (float) Math.max(0, Math.min(1, s[0] / src.getWidth())), sy = (float) Math.max(0, Math.min(1, s[1] / src.getHeight()));
+        if (pointFor.equals("portrait")) { tool("portrait"); startPortrait("thing", sx, sy); return; }
         tool("bg");
         startCut("thing", sx, sy);
     }
@@ -1366,22 +1467,331 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         final StudioDoc after = doc.copy(), before = new StudioDoc();
         before.rot90 = doc.rot90; before.flip = doc.flip; before.deg = doc.deg; before.crop = doc.crop.clone();
         final Uri u = uri;
+        final StudioRender.Aids aids = aidsNow(after);
+        aids.bgPhoto = bgPhoto;
         busy("💾 ముందు-తర్వాత తయారు చేస్తున్నాను…");
         work.execute(() -> {
             try {
                 Bitmap s = StudioRender.decode(this, u, 4_000_000L);
                 Bitmap b1 = StudioRender.render(this, s, before, null, null, false);
-                Bitmap b2 = StudioRender.render(this, s, after, masks.get(maskKey(after) == null ? "" : maskKey(after)), bgPhoto, false);
+                aids.patches = after.heals.isEmpty() ? null : StudioRender.patches(s, after.heals, 900);
+                Bitmap b2 = StudioRender.render(this, s, after, aids, false, false);
                 s.recycle();
+                freePatches(aids);
                 Bitmap ba = StudioRender.beforeAfter(b1, b2);
                 b1.recycle();
                 b2.recycle();
-                Uri out = StudioRender.save(this, StudioRender.jpeg(ba, 92), "studio_before_after_" + StudioRender.stamp() + ".jpg");
+                byte[] jpg = StudioRender.jpeg(ba, 92);
+                if (touchedEdit(after)) jpg = StudioRender.mark(jpg, StudioRender.TOUCH_MARK);
+                Uri out = StudioRender.save(this, jpg, "studio_before_after_" + StudioRender.stamp() + ".jpg");
                 ba.recycle();
                 ui.post(() -> { busy(null); toast("💾 ముందు-తర్వాత ఫోటో Pictures/Jarvis/studio లో"); offerShare(out); });
             } catch (Throwable t) { ui.post(() -> { busy(null); toast("సేవ్ కాలేదు"); }); }
         });
     }
+
+    // ================================================================ 📱 build 4: on-phone AI (₹0, nothing leaves the phone)
+
+    /** The aids known on the screen side (the cut-out, the depth, the faces); healed pieces are made for each size. */
+    private StudioRender.Aids aidsNow(StudioDoc d) {
+        String k = maskKey(d);
+        StudioRender.Aids a = new StudioRender.Aids(k == null ? null : masks.get(k), null);
+        a.depth = depth;
+        a.faces = faces;
+        return a;
+    }
+
+    private static void freePatches(StudioRender.Aids a) {
+        if (a.patches == null) return;
+        for (StudioRender.Patch p : a.patches) if (p != null) p.bmp.recycle();
+        a.patches = null;
+    }
+
+    /** A copy with 😊 touch-up (marked inside, so 🪪 passport photos refuse it). */
+    private boolean touchedEdit(StudioDoc d) { List<StudioRender.Skin> f = faces; return d.touch > 0.5f && f != null && !f.isEmpty(); }
+
+    // ---- 🧠 advice when a photo opens
+
+    private void advise(boolean auto) {
+        if (src == null || (auto && !p.sp.getBoolean(K_ADVICE, true))) return;
+        final Bitmap s = src;
+        final Uri my = uri;
+        final int[] orig = origSize;
+        if (!auto) busy("🧠 ఫోటో చూస్తున్నాను…");
+        work.execute(() -> {
+            Bitmap sm = scaled(s, 500);
+            int w = sm.getWidth(), h = sm.getHeight();
+            int[] px = new int[w * h];
+            sm.getPixels(px, 0, w, 0, 0, w, h);
+            if (sm != s) sm.recycle();
+            StudioFx.Fix f = StudioFx.autoFix(px, w, h);
+            Bitmap lv = scaled(s, 640);
+            int lw = lv.getWidth(), lh = lv.getHeight();
+            int[] g = new int[lw * lh];
+            lv.getPixels(g, 0, lw, 0, 0, lw, lh);
+            if (lv != s) lv.recycle();
+            for (int i = 0; i < g.length; i++) g[i] = StudioFx.luma(g[i]);
+            double deg = StudioFx.autoLevel(g, lw, lh);
+            List<StudioAi.Advice> ad = StudioAi.advice(f, deg, orig[0], orig[1]);
+            ui.post(() -> {
+                if (!auto) busy(null);
+                if (my != uri || destroyed) return;
+                if (docLock != null) { if (!auto) toast("📄 పత్రంలో మార్పులు చేయను"); return; }
+                advice = ad;
+                adviceFix = f;
+                if (ad.isEmpty()) line("🧠 ఫోటో బాగుంది ✓ (వెలుగు, నిటారు, పదును అన్నీ సరిగ్గా ఉన్నాయి)");
+                else {
+                    StringBuilder b = new StringBuilder("🧠 ");
+                    for (int i = 0; i < ad.size(); i++) b.append(i == 0 ? "" : " · ").append(ad.get(i).text);
+                    line(b + ". కింద ✅ నొక్కితే సరిచేస్తాను.");
+                }
+                if (tool.equals("fix")) panel();
+            });
+        });
+    }
+
+    private static String fixName(String id) {
+        switch (id) {
+            case "dark": return "☀️ వెలుగు పెంచు";
+            case "bright": return "🌤️ వెలుగు తగ్గించు";
+            case "tilt": return "📐 నిటారు";
+            case "flat": return "◐ కాంట్రాస్ట్";
+            case "noise": return "🌫️ గింజలు తగ్గించు";
+            case "soft": return "🔍 పదును";
+            case "cast": return "🎨 రంగు సరిచేయి";
+            case "small": return "🔍 2× పెద్దది";
+            default: return id;
+        }
+    }
+
+    /** One advice (or all, only = null) done in one tap; ↶ takes it back. */
+    private void applyAdvice(String only) {
+        if (advice == null || adviceFix == null) return;
+        StudioFx.Adj a = adviceFix.adj;
+        boolean level = false;
+        List<String> did = new ArrayList<>();
+        List<StudioAi.Advice> left = new ArrayList<>();
+        for (StudioAi.Advice x : advice) {
+            if (only != null && !only.equals(x.id)) { left.add(x); continue; }
+            switch (x.id) {
+                case "dark": case "bright": doc.adj.light = a.light; doc.adj.shadows = a.shadows; doc.adj.highlights = a.highlights; if (a.night) doc.adj.night = true; break;
+                case "flat": doc.adj.contrast = Math.max(doc.adj.contrast, a.contrast); break;
+                case "noise": doc.adj.noise = Math.max(doc.adj.noise, a.noise); break;
+                case "soft": doc.adj.sharp = Math.max(doc.adj.sharp, Math.max(35, a.sharp)); break;
+                case "cast": doc.adj.warmth = a.warmth; break;
+                case "tilt": level = true; break;
+                case "small": doc.up2 = true; break;
+            }
+            did.add(fixName(x.id));
+        }
+        advice = left;
+        boolean other = !(did.size() == 1 && level);
+        if (other) { commit(); refresh(); }
+        panel();
+        line("🧠 " + String.join(" ✓  ", did) + " ✓" + (doc.up2 && (only == null || only.equals("small")) ? "  (🔍 పెద్దది సేవ్ చేసినప్పుడు)" : "") + ". నచ్చకపోతే ↶");
+        if (level) autoLevel();
+    }
+
+    // ---- 🌫️ portrait blur after the shot
+
+    private void portraitPanel() {
+        LinearLayout r = row(panel);
+        boolean on = doc.portrait > 0.5f;
+        add(r, chip("🧍 మనిషి షార్ప్‌గా", on && doc.cut.equals("person"), v -> startPortrait("person", -1, -1)));
+        add(r, chip("👆 వస్తువు షార్ప్‌గా", on && doc.cut.equals("thing"), v -> { pointFor = "portrait"; tool("point"); }));
+        if (on) add(r, chip("↺ బ్లర్ తీసేయి", false, v -> { doc.portrait = 0; commit(); refresh(); panel(); }));
+        if (!on) {
+            note(panel, "ఎవరు / ఏది షార్ప్‌గా ఉండాలో ఎంచుకోండి: మిగతాది మెల్లగా మసకబారుతుంది, ఖరీదైన కెమెరా లాగా (ఫోన్‌లోనే, ₹0). జుట్టు అంచుల దగ్గర కొంచెం తేడా రావొచ్చు.");
+            return;
+        }
+        slider(panel, "🌫️ బ్లర్ ఎంత", 5, 100, Math.round(doc.portrait), (v, done) -> { doc.portrait = v; if (done) commit(); refresh(); });
+        LinearLayout r2 = row(panel);
+        add(r2, chip(doc.pDepth ? "📏 దూరాన్ని బట్టి: ఆన్" : "📏 దూరాన్ని బట్టి మసక", doc.pDepth, v -> toggleDepth()));
+        note(panel, doc.pDepth ? "📏 ఫోన్‌లోని లోతు మోడల్: దగ్గరవి తక్కువ, దూరంవి ఎక్కువ మసక."
+                : "📏 ఆన్ చేస్తే దూరంగా ఉన్నవి ఎక్కువ మసకబారుతాయి (ఫోన్‌లోని లోతు మోడల్, ఒక్కసారి " + DepthMap.sizeMb() + " MB).");
+    }
+
+    /** Who stays sharp (cut out on the phone), then the blur (the new background goes: one or the other). */
+    private void startPortrait(String kind, float x, float y) {
+        doc.cut = kind;
+        doc.tapX = x;
+        doc.tapY = y;
+        makeMask(kind, x, y, () -> {
+            doc.bg = "";
+            if (doc.portrait <= 0.5f) doc.portrait = 60;
+            commit();
+            if (!tool.equals("portrait")) tool("portrait");
+            refresh();
+            panel();
+        });
+    }
+
+    private void toggleDepth() {
+        if (doc.pDepth) { doc.pDepth = false; commit(); refresh(); panel(); return; }
+        Runnable on = () -> { doc.pDepth = true; commit(); refresh(); panel(); };
+        if (depth != null) { on.run(); return; }
+        if (DepthMap.ready(this)) { makeDepth(on); return; }
+        ask("📏 దీనికి ఫోన్‌లోనే పనిచేసే లోతు మోడల్ ఒక్కసారి కావాలి (" + DepthMap.sizeMb() + " MB, Wi-Fi మంచిది). తర్వాత ఎప్పుడూ నెట్ లేకుండా, ₹0. ఫోటో ఎక్కడికీ వెళ్ళదు. తెచ్చుకోనా?",
+                "తెచ్చుకో", () -> makeDepth(on), "వద్దు", null);
+    }
+
+    private void makeDepth(Runnable then) {
+        if (src == null) return;
+        final Bitmap s = src;
+        final Uri my = uri;
+        busy("📏 లోతు చూస్తున్నాను…");
+        work.execute(() -> {
+            StudioRender.Depth dd = null;
+            try {
+                DepthMap.ensure(this, t -> ui.post(() -> busy(t)));
+                try (DepthMap dm = new DepthMap(this)) {
+                    dd = new StudioRender.Depth(Parallax.smooth(dm.runFull(s), dm.width(), dm.height(), 1), dm.width(), dm.height());
+                }
+            } catch (Throwable ignored) {}
+            final StudioRender.Depth fd = dd;
+            ui.post(() -> {
+                busy(null);
+                if (my != uri || destroyed) return;
+                if (fd == null) { toast("📏 లోతు మోడల్ రాలేదు / పనిచేయలేదు. నెట్ చూసి మళ్ళీ ప్రయత్నించండి."); return; }
+                depth = fd;
+                then.run();
+            });
+        });
+    }
+
+    // ---- 🧽 erase / 🩹 spots
+
+    private float brushPx() {
+        float[] sizes = tool.equals("spot") ? new float[]{5, 9, 15} : new float[]{9, 18, 32};
+        return dp(sizes[Math.max(0, Math.min(2, brushSize))]);
+    }
+
+    private void healPanel(boolean spot) {
+        String kind = spot ? "spot" : "erase";
+        LinearLayout r = row(panel);
+        String[] names = {"చిన్న", "మధ్య", "పెద్ద"};
+        for (int i = 0; i < 3; i++) { final int k = i; add(r, chip("🖌️ " + names[i], brushSize == k, v -> { brushSize = k; view.brush(brushPx()); panel(); })); }
+        int n = 0;
+        for (StudioDoc.Heal h : doc.heals) if (h.kind.equals(kind)) n++;
+        LinearLayout r2 = row(panel);
+        if (n > 0) add(r2, chip("↶ చివరిది తీసేయి", false, v -> removeHeals(kind, false)));
+        if (n > 0) add(r2, chip("↺ అన్నీ తీసేయి (" + n + ")", false, v -> removeHeals(kind, true)));
+        add(r2, chip("✓ సరే", false, v -> tool("fix")));
+        note(panel, spot ? "🩹 మచ్చ / దుమ్ము మీద ఒకసారి నొక్కండి; గీత అయితే దాని మీద వేలితో గీయండి. రెండు వేళ్ళతో పెద్దగా (జూమ్) చేసి చూడొచ్చు. చుట్టూ ఉన్న చర్మం / రంగుతో నింపుతాను."
+                : "🧽 తీసేయాల్సిన చిన్న వస్తువు మీద వేలితో రంగు వేయండి (ఎరుపు). వదలగానే చుట్టూ ఉన్నదానితో నింపుతాను. రెండు వేళ్ళతో జూమ్. పెద్దవి (కరెంట్ వైర్లు, నడిచే మనుషులు) బిల్డ్ 5 AI తో బాగుంటాయి.");
+    }
+
+    private void removeHeals(String kind, boolean all) {
+        for (int i = doc.heals.size() - 1; i >= 0; i--) {
+            if (!doc.heals.get(i).kind.equals(kind)) continue;
+            doc.heals.remove(i);
+            if (!all) break;
+        }
+        commit();
+        refresh();
+        panel();
+    }
+
+    @Override public void strokeDone(float[] pts, float rN) {
+        if (src == null || !(tool.equals("erase") || tool.equals("spot")) || pts.length < 2) return;
+        int W = src.getWidth(), H = src.getHeight();
+        double[] g = StudioFx.geometry(W, H, doc.rot90, doc.flip, doc.deg, doc.crop);
+        double[] inv = StudioFx.invert(g);
+        StudioDoc.Heal h = new StudioDoc.Heal();
+        h.kind = tool;
+        h.pts = new float[pts.length];
+        for (int i = 0; i + 1 < pts.length; i += 2) {
+            double[] q = StudioFx.map(inv, pts[i] * g[6], pts[i + 1] * g[7]);
+            h.pts[i] = (float) Math.max(0, Math.min(1, q[0] / W));
+            h.pts[i + 1] = (float) Math.max(0, Math.min(1, q[1] / H));
+        }
+        double scale = Math.sqrt(Math.abs(g[0] * g[4] - g[1] * g[3])); // (shown pixels per original pixel)
+        h.r = (float) (rN * g[6] / Math.max(1e-6, scale) / Math.max(W, H));
+        doc.heals.add(h);
+        commit();
+        healBusy = true;
+        busy(tool.equals("spot") ? "🩹 సరిచేస్తున్నాను…" : "🧽 చుట్టూ ఉన్నదానితో నింపుతున్నాను…");
+        refresh();
+        panel();
+    }
+
+    // ---- 😊 a light, natural touch-up
+
+    private void findSkin() {
+        if (src == null || facesBusy) return;
+        facesBusy = true;
+        final Bitmap s = src;
+        final Uri my = uri;
+        work.execute(() -> {
+            Bitmap sm = scaled(s, 1600);
+            List<StudioRender.Skin> fs = StudioSee.skin(sm);
+            if (sm != s) sm.recycle();
+            ui.post(() -> {
+                if (my != uri || destroyed) return;
+                facesBusy = false;
+                faces = fs;
+                if (tool.equals("touch")) panel();
+                if (doc.touch > 0.5f) refresh();
+            });
+        });
+    }
+
+    private void touchPanel() {
+        if (faces == null) { note(panel, "😊 ముఖాలు చూస్తున్నాను…"); findSkin(); return; }
+        if (faces.isEmpty()) { note(panel, "😊 ఈ ఫోటోలో ముఖం కనిపించలేదు (చాలా చిన్నగా / పక్కకి ఉన్నా రాదు)."); return; }
+        slider(panel, "😊 టచ్-అప్", 0, 100, Math.round(doc.touch), (v, done) -> { doc.touch = v; if (done) commit(); refresh(); });
+        LinearLayout r = row(panel);
+        add(r, chip("🙂 కొంచెం", Math.round(doc.touch) == 30, v -> { doc.touch = 30; commit(); refresh(); panel(); }));
+        add(r, chip("😊 మధ్యస్థం", Math.round(doc.touch) == 55, v -> { doc.touch = 55; commit(); refresh(); panel(); }));
+        add(r, chip("↺ వద్దు", doc.touch <= 0.5f, v -> { doc.touch = 0; commit(); refresh(); panel(); }));
+        note(panel, faces.size() + (faces.size() == 1 ? " ముఖం" : " ముఖాలు") + ": చర్మం కొంచెం మెత్తగా, కొంచెం వెలుగు మాత్రమే. ముఖం ఆకారం, కళ్ళు, రంగు మారవు; ఎవరి ముఖమో చెప్పను. "
+                + "ఈ కాపీలను 🪪 పాస్‌పోర్ట్ ఫోటోకి వాడను (అక్కడ అసలు ఫోటోనే).");
+    }
+
+    // ---- 🔍 the save made bigger
+
+    private void bigPanel() {
+        int ow0 = origSize[0], oh0 = origSize[1];
+        if (ow0 <= 0 || oh0 <= 0) { ow0 = src.getWidth(); oh0 = src.getHeight(); }
+        double k = Math.min(1, Math.sqrt(StudioRender.FULL_MAX / ((double) ow0 * oh0)));
+        int fw = (int) Math.round(ow0 * k), fh = (int) Math.round(oh0 * k);
+        double[] g = StudioFx.geometry(fw, fh, doc.rot90, doc.flip, doc.deg, doc.crop);
+        int ow = (int) g[6], oh = (int) g[7];
+        double f = StudioAi.upFactor(ow, oh, StudioRender.UP_MAX);
+        if (f <= 1) {
+            note(panel, "🔍 ఈ ఫోటో ఇప్పటికే పెద్దది (" + ow + " × " + oh + "): ఇంకా పెంచితే మెరుగవదు.");
+            if (doc.up2) add(row(panel), chip("↺ పెద్దది వద్దు", false, v -> { doc.up2 = false; commit(); panel(); }));
+            return;
+        }
+        int nw = (int) Math.round(ow * f), nh = (int) Math.round(oh * f);
+        LinearLayout r = row(panel);
+        add(r, chip(doc.up2 ? "🔍 సేవ్‌లో పెద్దది: ఆన్" : "🔍 సేవ్‌లో పెద్దది చేయి", doc.up2, v -> { doc.up2 = !doc.up2; commit(); panel(); }));
+        note(panel, String.format(Locale.ROOT, "ఇప్పుడు %d × %d → 💾 సేవ్‌లో %d × %d (%.1f×). ", ow, oh, nw, nh, f)
+                + "ఫోన్‌లోనే మెల్లగా పెంచి కొంచెం పదును పెడుతుంది: ప్రింట్ / పెద్ద స్క్రీన్‌కి బాగుంటుంది. అసలు ఫోటోలో లేని వివరాలు రావు; బాగా స్పష్టమైన 4× బిల్డ్ 5 AI లో.");
+    }
+
+    // ---- 🎞️ the edit as a 3D photo
+
+    private void photo3d() {
+        if (src == null) return;
+        final StudioDoc d = doc.copy();
+        final Bitmap s = src;
+        final StudioRender.Aids aids = aidsNow(d);
+        aids.bgPhoto = bgPhoto;
+        final Map<String, StudioRender.Patch> cache = patchCache;
+        busy("🎞️ 3D కోసం తయారు చేస్తున్నాను…");
+        work.execute(() -> {
+            try {
+                if (!d.heals.isEmpty()) aids.patches = cachedPatches(s, d.heals, cache);
+                Bitmap b = StudioRender.render(this, s, d, aids, false, false);
+                File f = new File(getCacheDir(), "studio3d_" + System.currentTimeMillis() + ".jpg");
+                try (FileOutputStream o = new FileOutputStream(f)) { b.compress(Bitmap.CompressFormat.JPEG, 92, o); }
+                b.recycle();
+                ui.post(() -> { busy(null); if (!destroyed) Photo3DActivity.openPhoto(this, f); });
+            } catch (Throwable t) { ui.post(() -> { busy(null); toast("🎞️ 3D ఫోటో తయారు కాలేదు"); }); }
+        });
+    }
+
 
     // ================================================================ the view tells
 
@@ -1398,7 +1808,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         if (!doc.changed()) { StudioRender.share(this, uri, "image/*"); if (then != null) then.run(); return; }
         final StudioDoc d = doc.copy();
         final Uri u = uri;
-        final StudioRender.Mask mk = maskKey(d) == null ? null : masks.get(maskKey(d));
+        final StudioRender.Aids aids = aidsNow(d);
         final Uri bgu = bgPhotoUri;
         busy("💾 పూర్తి సైజులో సేవ్ చేస్తున్నాను…");
         work.execute(() -> {
@@ -1406,9 +1816,14 @@ public class StudioActivity extends Activity implements StudioView.Listener {
                 Bitmap full = StudioRender.decode(this, u, StudioRender.FULL_MAX);
                 int fw = full.getWidth(), fh = full.getHeight();
                 Bitmap bgp = d.bg.equals("photo") && bgu != null ? StudioRender.decode(this, bgu, 6_000_000L) : null;
-                Bitmap out = StudioRender.render(this, full, d, mk, bgp, true, true);
+                aids.bgPhoto = bgp;
+                if (!d.heals.isEmpty()) { ui.post(() -> busy("🧽 పూర్తి సైజులో సరిచేస్తున్నాను…")); aids.patches = StudioRender.patches(full, d.heals, 900); }
+                if (d.up2) ui.post(() -> busy("🔍 పెద్దది చేసి సేవ్ చేస్తున్నాను…"));
+                Bitmap out = StudioRender.render(this, full, d, aids, true, true);
                 if (bgp != null) bgp.recycle();
+                freePatches(aids);
                 byte[] jpg = StudioRender.jpeg(out, 95);
+                if (touchedEdit(d)) jpg = StudioRender.mark(jpg, StudioRender.TOUCH_MARK);
                 int ow = out.getWidth(), oh = out.getHeight();
                 out.recycle();
                 Uri saved = StudioRender.save(this, jpg, "studio_" + StudioRender.stamp() + ".jpg");
@@ -1442,13 +1857,15 @@ public class StudioActivity extends Activity implements StudioView.Listener {
         if (uri == null) return;
         final StudioDoc d = doc.copy();
         final Uri u = uri;
-        final StudioRender.Mask mk = maskKey(d) == null ? null : masks.get(maskKey(d));
-        final Bitmap bgp = bgPhoto;
+        final StudioRender.Aids aids = aidsNow(d);
+        aids.bgPhoto = bgPhoto;
         busy("🖨️ ప్రింట్‌కి తయారు చేస్తున్నాను…");
         work.execute(() -> {
             try {
                 Bitmap full = StudioRender.decode(this, u, 9_000_000L);
-                Bitmap out = StudioRender.render(this, full, d, mk, bgp, true, true);
+                if (!d.heals.isEmpty()) aids.patches = StudioRender.patches(full, d.heals, 900);
+                Bitmap out = StudioRender.render(this, full, d, aids, true, true);
+                freePatches(aids);
                 ui.post(() -> { busy(null); StudioPrint.photo(this, out); });
             } catch (Throwable t) { ui.post(() -> { busy(null); toast("ప్రింట్‌కి తయారు కాలేదు"); }); }
         });
@@ -1578,7 +1995,8 @@ public class StudioActivity extends Activity implements StudioView.Listener {
             switch (k) {
                 case "passport": PassportActivity.open(this, null, false); return true;
                 case "collage": pickMany(); return true;
-                case "print": case "card": case "frame": case "bg": case "look": pendingTool = k.equals("look") ? "looks" : k; pick(); return true;
+                case "print": case "card": case "frame": case "bg": case "look": case "portrait": case "erase": case "spot": case "touch": case "big":
+                    pendingTool = k.equals("look") ? "looks" : k; pick(); return true;
                 default: toast("ముందు ఫోటో ఎంచుకోండి"); pick(); return true;
             }
         }
@@ -1604,10 +2022,17 @@ public class StudioActivity extends Activity implements StudioView.Listener {
                 if (v.isEmpty()) { tool("bg"); break; }
                 final String want = v.equals("white") ? "white" : "blur";
                 doc.cut = "person";
-                makeMask("person", -1, -1, () -> { doc.bg = want; commit(); tool("bg"); refresh(); panel(); });
+                makeMask("person", -1, -1, () -> { doc.bg = want; doc.portrait = 0; commit(); tool("bg"); refresh(); panel(); });
                 break;
             case "look": doc.adj.look = Integer.parseInt(v); doc.adj.lookAmt = 1; commit(); tool("looks"); refresh(); break;
             case "fix": oneTouch(); break;
+            case "portrait": tool("portrait"); if (doc.portrait <= 0.5f) startPortrait("person", -1, -1); break;
+            case "erase": tool("erase"); break;
+            case "spot": tool("spot"); break;
+            case "touch": tool("touch"); if (doc.touch <= 0.5f) { doc.touch = 40; commit(); refresh(); panel(); } break;
+            case "big": tool("big"); if (!doc.up2) { doc.up2 = true; commit(); panel(); } break;
+            case "photo3d": photo3d(); break;
+            case "advice": tool("fix"); advise(false); break;
             case "straight": autoLevel(); break;
             case "rotate": doc.rot90 = (doc.rot90 + 90) % 360; fitCropToSize(); commit(); refresh(); break;
             case "flip": doc.flip = !doc.flip; commit(); refresh(); break;

@@ -10,8 +10,9 @@ import java.util.List;
  * 📸 One studio edit (camera + studio build 2, 4 Dec 2026): everything he changed, never the photo itself. The
  * original stays as it is; this list is replayed on the screen-size picture while he works and on the full-size one
  * when he saves (a new copy in Pictures/Jarvis/studio). Every step is a copy of this (↶ / ↷).
- * Places: turning / cutting = the photo's own frame; 🙈 areas and the ✂️ tap = 0..1 of the upright original (so a
- * later cut keeps them right); words / stickers = 0..1 of the finished picture.
+ * Places: turning / cutting = the photo's own frame; 🙈 areas, the ✂️ tap and 🧽 / 🩹 strokes = 0..1 of the upright
+ * original (so a later cut keeps them right); words / stickers = 0..1 of the finished picture.
+ * Build 4 (on-phone AI, ₹0): 🧽 / 🩹 healed strokes, 🌫️ portrait blur, 😊 touch-up, 🔍 bigger save.
  */
 final class StudioDoc {
     // turning / straightening / cutting
@@ -39,6 +40,30 @@ final class StudioDoc {
 
     // words, stickers
     final List<Layer> layers = new ArrayList<>();
+
+    // 🧽 erase / 🩹 spots: brush strokes healed from the photo's own surroundings (build 4)
+    final List<Heal> heals = new ArrayList<>();
+    // 🌫️ portrait blur: 0 = off, else strength 1..100 (who stays sharp = cut / tapX / tapY); pDepth = farther things more
+    float portrait;
+    boolean pDepth;
+    // 😊 natural touch-up 0..100 (0 = off; never on passport photos)
+    float touch;
+    // 🔍 the save made bigger (up to 2×)
+    boolean up2;
+
+    static final class Heal {
+        String kind = "erase"; // erase | spot
+        float r;               // brush radius: a share of the original's long side
+        float[] pts = new float[0]; // x, y pairs, 0..1 of the upright original
+
+        Heal copy() { Heal h = new Heal(); h.kind = kind; h.r = r; h.pts = pts.clone(); return h; }
+
+        String key() {
+            StringBuilder b = new StringBuilder(kind).append(':').append(String.format(java.util.Locale.ROOT, "%.5f", r));
+            for (float v : pts) b.append(',').append(String.format(java.util.Locale.ROOT, "%.4f", v));
+            return b.toString();
+        }
+    }
 
     static final class Hide {
         double l, t, r, b;
@@ -70,7 +95,8 @@ final class StudioDoc {
     boolean geometryChanged() { return rot90 != 0 || flip || Math.abs(deg) > 0.01 || crop[0] > 0.001 || crop[1] > 0.001 || crop[2] < 0.999 || crop[3] < 0.999; }
 
     boolean changed() {
-        return geometryChanged() || !adj.none() || !bg.isEmpty() || !hides.isEmpty() || !frame.isEmpty() || !card.isEmpty() || !layers.isEmpty();
+        return geometryChanged() || !adj.none() || !bg.isEmpty() || !hides.isEmpty() || !frame.isEmpty() || !card.isEmpty() || !layers.isEmpty()
+                || !heals.isEmpty() || portrait > 0.5f || touch > 0.5f || up2;
     }
 
     StudioDoc copy() {
@@ -81,6 +107,8 @@ final class StudioDoc {
         for (Hide h : hides) d.hides.add(h.copy());
         d.frame = frame; d.card = card;
         for (Layer l : layers) d.layers.add(l.copy());
+        for (Heal h : heals) d.heals.add(h.copy());
+        d.portrait = portrait; d.pDepth = pDepth; d.touch = touch; d.up2 = up2;
         return d;
     }
 
@@ -106,6 +134,14 @@ final class StudioDoc {
                     .put("color", l.color).put("edge", l.edge).put("outline", l.outline).put("shadow", l.shadow).put("box", l.box)
                     .put("x", l.x).put("y", l.y).put("size", l.size).put("rot", l.rot).put("fromCard", l.fromCard));
             o.put("layers", ls);
+            JSONArray hl = new JSONArray();
+            for (Heal h : heals) {
+                JSONArray pt = new JSONArray();
+                for (float v : h.pts) pt.put((double) v);
+                hl.put(new JSONObject().put("kind", h.kind).put("r", (double) h.r).put("pts", pt));
+            }
+            o.put("heals", hl);
+            o.put("portrait", (double) portrait).put("pDepth", pDepth).put("touch", (double) touch).put("up2", up2);
         } catch (Exception ignored) {}
         return o;
     }
@@ -150,6 +186,22 @@ final class StudioDoc {
             l.size = (float) j.optDouble("size", 0.08); l.rot = (float) j.optDouble("rot", 0); l.fromCard = j.optBoolean("fromCard");
             d.layers.add(l);
         }
+        JSONArray hl = o.optJSONArray("heals");
+        if (hl != null) for (int i = 0; i < hl.length(); i++) {
+            JSONObject j = hl.optJSONObject(i);
+            JSONArray pt = j == null ? null : j.optJSONArray("pts");
+            if (pt == null || pt.length() < 2) continue;
+            Heal h = new Heal();
+            h.kind = j.optString("kind", "erase");
+            h.r = (float) j.optDouble("r", 0.01);
+            h.pts = new float[pt.length() & ~1];
+            for (int k = 0; k < h.pts.length; k++) h.pts[k] = (float) pt.optDouble(k, 0);
+            d.heals.add(h);
+        }
+        d.portrait = (float) o.optDouble("portrait", 0);
+        d.pDepth = o.optBoolean("pDepth");
+        d.touch = (float) o.optDouble("touch", 0);
+        d.up2 = o.optBoolean("up2");
         return d;
     }
 }

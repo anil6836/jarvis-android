@@ -18,7 +18,8 @@ import java.util.List;
 /**
  * 📸 The studio's picture on the screen (camera + studio build 2): the edit (words / stickers drawn live on top, so
  * moving them is smooth), the cut box with its corners, the ↔️ before / after line, 🙈 areas to tap or draw, and a
- * tap point for "cut out this thing". It only shows and reports; the screen (StudioActivity) keeps the edit.
+ * tap point for "cut out this thing", and (build 4) a brush for 🧽 / 🩹 with two-finger zoom. It only shows and
+ * reports; the screen (StudioActivity) keeps the edit.
  */
 final class StudioView extends View {
     interface Listener {
@@ -32,9 +33,11 @@ final class StudioView extends View {
         void boxTapped(int index, float[] box);
         /** A point tapped (0..1 of the shown picture). */
         void pointTapped(float x, float y);
+        /** 🧽 / 🩹 A brush stroke ended: points (x, y pairs, 0..1 of the shown picture), radius as a share of its width. */
+        void strokeDone(float[] pts, float r);
     }
 
-    static final int EDIT = 0, CROP = 1, COMPARE = 2, HIDE = 3, POINT = 4;
+    static final int EDIT = 0, CROP = 1, COMPARE = 2, HIDE = 3, POINT = 4, PAINT = 5;
 
     private final Listener l;
     private Bitmap pic, before;
@@ -49,6 +52,11 @@ final class StudioView extends View {
     private float[] drawing;
     private String hint = "";
     private final RectF shown = new RectF();
+    // 🧽 / 🩹 brush (build 4)
+    private float brushPx;
+    private final List<float[]> stroke = new ArrayList<>();
+    private boolean painting, zooming;
+    private float zoom = 1, panX, panY, zSpan, zZoom, zU, zV;
     private final Paint img = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG), dim = new Paint(), txt = new Paint(Paint.ANTI_ALIAS_FLAG), dash = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float dp;
@@ -68,13 +76,21 @@ final class StudioView extends View {
         dash.setStrokeWidth(2 * dp);
         dash.setColor(0xFFF2B24C);
         dash.setPathEffect(new DashPathEffect(new float[]{8 * dp, 6 * dp}, 0));
+        brushPx = 18 * dp;
     }
 
     // ---------------------------------------------------------------- what to show
 
     void show(Bitmap b, List<StudioDoc.Layer> ls) { pic = b; layers = ls == null ? new ArrayList<>() : ls; if (selected >= layers.size()) selected = -1; invalidate(); }
     void before(Bitmap b) { before = b; invalidate(); }
-    void mode(int m) { mode = m; drawing = null; if (m != EDIT) selected = -1; invalidate(); }
+    void mode(int m) {
+        if (m != mode) { zoom = 1; panX = panY = 0; }
+        mode = m; drawing = null; stroke.clear(); painting = zooming = false;
+        if (m != EDIT) selected = -1;
+        invalidate();
+    }
+    /** The brush radius on the screen (pixels). */
+    void brush(float px) { brushPx = Math.max(2, px); invalidate(); }
     int mode() { return mode; }
     void crop(double[] c, double aspect) { crop = c.clone(); this.aspect = aspect; invalidate(); }
     void boxes(List<float[]> b) { boxes.clear(); if (b != null) boxes.addAll(b); invalidate(); }
@@ -88,11 +104,12 @@ final class StudioView extends View {
     @Override protected void onDraw(Canvas c) {
         c.drawColor(0xFF05090E);
         if (pic == null || pic.isRecycled()) return;
-        float pad = 10 * dp;
-        float W = getWidth() - 2 * pad, H = getHeight() - 2 * pad;
-        float k = Math.min(W / pic.getWidth(), H / pic.getHeight());
-        float w = pic.getWidth() * k, h = pic.getHeight() * k;
-        shown.set((getWidth() - w) / 2, (getHeight() - h) / 2, (getWidth() + w) / 2, (getHeight() + h) / 2);
+        RectF base = baseRect();
+        if (mode == PAINT && zoom > 1.001f) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            shown.set(cx + (base.left - cx) * zoom + panX, cy + (base.top - cy) * zoom + panY, cx + (base.right - cx) * zoom + panX, cy + (base.bottom - cy) * zoom + panY);
+        } else shown.set(base);
+        float k = shown.width() / pic.getWidth();
         if (mode == COMPARE && before != null && !before.isRecycled()) {
             float x = shown.left + split * shown.width();
             c.save();
@@ -128,6 +145,27 @@ final class StudioView extends View {
             }
             if (drawing != null) c.drawRect(toScreen(drawing), line);
         }
+        if (mode == PAINT && !stroke.isEmpty()) {
+            Paint sp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            sp.setColor(0x88FF3B5C);
+            sp.setStyle(Paint.Style.STROKE);
+            sp.setStrokeWidth(2 * brushPx);
+            sp.setStrokeCap(Paint.Cap.ROUND);
+            sp.setStrokeJoin(Paint.Join.ROUND);
+            Path path = new Path();
+            for (int i = 0; i < stroke.size(); i++) {
+                float[] q = stroke.get(i);
+                float sx = shown.left + q[0] * shown.width(), sy = shown.top + q[1] * shown.height();
+                if (i == 0) path.moveTo(sx, sy); else path.lineTo(sx, sy);
+            }
+            if (stroke.size() == 1) { Paint dot = new Paint(sp); dot.setStyle(Paint.Style.FILL); c.drawCircle(shown.left + stroke.get(0)[0] * shown.width(), shown.top + stroke.get(0)[1] * shown.height(), brushPx, dot); }
+            else c.drawPath(path, sp);
+        }
+        if (mode == PAINT && zoom > 1.001f) {
+            txt.setTextAlign(Paint.Align.RIGHT);
+            c.drawText(String.format(java.util.Locale.ROOT, "🔍 %.1f×", zoom), getWidth() - 10 * dp, 22 * dp, txt);
+            txt.setTextAlign(Paint.Align.LEFT);
+        }
         if (mode == EDIT && selected >= 0 && selected < layers.size()) {
             RectF b = StudioRender.bounds(getContext(), layers.get(selected), pic.getWidth(), pic.getHeight());
             StudioDoc.Layer s = layers.get(selected);
@@ -146,7 +184,7 @@ final class StudioView extends View {
             Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
             bg.setColor(0xAA000000);
             float tw = txt.measureText(hint);
-            float y = shown.bottom - 14 * dp;
+            float y = Math.min(shown.bottom, getHeight()) - 14 * dp;
             c.drawRoundRect(getWidth() / 2f - tw / 2 - 10 * dp, y - 18 * dp, getWidth() / 2f + tw / 2 + 10 * dp, y + 8 * dp, 12 * dp, 12 * dp, bg);
             txt.setTextAlign(Paint.Align.CENTER);
             c.drawText(hint, getWidth() / 2f, y, txt);
@@ -188,6 +226,80 @@ final class StudioView extends View {
         for (float[] k : cs) { c.drawLine(k[0], k[1], k[0] + L * k[2], k[1], h); c.drawLine(k[0], k[1], k[0], k[1] + L * k[3], h); }
     }
 
+    /** Where the whole picture sits without zoom. */
+    private RectF baseRect() {
+        float pad = 10 * dp;
+        float W = getWidth() - 2 * pad, H = getHeight() - 2 * pad;
+        float k = Math.min(W / pic.getWidth(), H / pic.getHeight());
+        float w = pic.getWidth() * k, h = pic.getHeight() * k;
+        return new RectF((getWidth() - w) / 2, (getHeight() - h) / 2, (getWidth() + w) / 2, (getHeight() + h) / 2);
+    }
+
+    /** 🧽 / 🩹 painting with one finger; two fingers zoom and move the picture. */
+    private boolean paintTouch(MotionEvent e) {
+        float x = e.getX(), y = e.getY();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                zooming = false;
+                painting = shown.contains(x, y);
+                stroke.clear();
+                if (painting) stroke.add(new float[]{nx(x), ny(y)});
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (e.getPointerCount() >= 2) {
+                    painting = false;
+                    stroke.clear();
+                    zooming = true;
+                    zSpan = Math.max(1, span(e));
+                    zZoom = zoom;
+                    float mx = (e.getX(0) + e.getX(1)) / 2, my = (e.getY(0) + e.getY(1)) / 2;
+                    zU = (mx - shown.left) / shown.width();
+                    zV = (my - shown.top) / shown.height();
+                    invalidate();
+                }
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (zooming && e.getPointerCount() >= 2) {
+                    zoom = Math.max(1, Math.min(8, zZoom * span(e) / zSpan));
+                    RectF b = baseRect();
+                    float cx = getWidth() / 2f, cy = getHeight() / 2f;
+                    float mx = (e.getX(0) + e.getX(1)) / 2, my = (e.getY(0) + e.getY(1)) / 2;
+                    float left = mx - zU * b.width() * zoom, top = my - zV * b.height() * zoom;
+                    panX = left - (cx + (b.left - cx) * zoom);
+                    panY = top - (cy + (b.top - cy) * zoom);
+                    // keep the picture over the middle of the screen
+                    float L = cx + (b.left - cx) * zoom, T = cy + (b.top - cy) * zoom, w = b.width() * zoom, h = b.height() * zoom;
+                    panX = Math.max(cx - (L + w), Math.min(cx - L, panX));
+                    panY = Math.max(cy - (T + h), Math.min(cy - T, panY));
+                    if (zoom <= 1.001f) { panX = panY = 0; }
+                    invalidate();
+                } else if (painting) {
+                    float[] last = stroke.get(stroke.size() - 1);
+                    float lx = shown.left + last[0] * shown.width(), ly = shown.top + last[1] * shown.height();
+                    if (Math.hypot(x - lx, y - ly) >= Math.max(2 * dp, brushPx * 0.3f)) { stroke.add(new float[]{nx(x), ny(y)}); invalidate(); }
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (painting && !zooming && !stroke.isEmpty()) {
+                    float[] pts = new float[stroke.size() * 2];
+                    for (int i = 0; i < stroke.size(); i++) { pts[2 * i] = stroke.get(i)[0]; pts[2 * i + 1] = stroke.get(i)[1]; }
+                    l.strokeDone(pts, brushPx / shown.width());
+                }
+                painting = false;
+                zooming = false;
+                stroke.clear();
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                painting = zooming = false;
+                stroke.clear();
+                invalidate();
+                return true;
+        }
+        return true;
+    }
+
     private RectF toScreen(float[] b) {
         return new RectF(shown.left + b[0] * shown.width(), shown.top + b[1] * shown.height(), shown.left + b[2] * shown.width(), shown.top + b[3] * shown.height());
     }
@@ -203,6 +315,7 @@ final class StudioView extends View {
     @SuppressLint("ClickableViewAccessibility")
     @Override public boolean onTouchEvent(MotionEvent e) {
         if (pic == null) return false;
+        if (mode == PAINT) return paintTouch(e);
         float x = e.getX(), y = e.getY();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:

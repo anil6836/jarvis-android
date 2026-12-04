@@ -1101,10 +1101,13 @@ final class Tools {
                         + "sliders, a little blur fix, grain cleaning, colour looks incl. black-and-white, Telugu words, stickers, frames, greeting cards for "
                         + "birthday / wedding day / festival / new year / congrats / invitation / thanks, new background on the phone, hide faces / number plates "
                         + "/ addresses, before-after), 🧩 collage, 🖨️ real-size printing, 🪪 passport / visa / form photos (white background, exact size, KB "
-                        + "limit, checklist, print sheet) and ✍️ signature cleaning. The original photo is never changed. Use for 'ఫోటో ఎడిట్ చేయాలి', "
-                        + "'ఫోటో స్టూడియో', 'పాస్‌పోర్ట్ ఫోటో చేయి', 'కొలాజ్ చేయి', 'ఫోటో ప్రింట్', 'పుట్టినరోజు కార్డు', 'సంతకం క్లీన్ చేయి'. "
-                        + "action: open (default) | passport | signature | collage | print | card. It does NOT edit IDs / certificates / bills.",
-                schema(new String[][]{{"action", "string", "open | passport | signature | collage | print | card"}}, "action")));
+                        + "limit, checklist, print sheet) and ✍️ signature cleaning; 📱 on-phone AI (free, offline): 🌫️ portrait blur after the shot, "
+                        + "🧽 erase small things by finger, 🩹 spots / scratches, 🔍 save up to 2× bigger, 🧠 advice when a photo opens, 😊 a light natural "
+                        + "touch-up (never for passport photos), 🎞️ 3D photo. The original photo is never changed. Use for 'ఫోటో ఎడిట్ చేయాలి', "
+                        + "'ఫోటో స్టూడియో', 'పాస్‌పోర్ట్ ఫోటో చేయి', 'కొలాజ్ చేయి', 'ఫోటో ప్రింట్', 'పుట్టినరోజు కార్డు', 'సంతకం క్లీన్ చేయి', "
+                        + "'వెనకాల బ్లర్ చేయి', 'ఫోటోలో ఇది చెరిపేయి', 'మచ్చలు తీసేయి', 'ఫోటో పెద్దది చేయి'. "
+                        + "action: open (default) | passport | signature | collage | print | card | portrait | erase | spot | touch | big. It does NOT edit IDs / certificates / bills.",
+                schema(new String[][]{{"action", "string", "open | passport | signature | collage | print | card | portrait | erase | spot | touch | big"}}, "action")));
         DEFS.add(new Def("look_at_screen",
                 "Look at what is on Anil's phone screen (the app he was using when he called Jarvis) and answer a question about it, e.g. 'what is on my screen', 'what should I reply to this message', 'explain this'.",
                 schema(new String[][]{{"question", "string", "What Anil wants to know about the screen"}}, "question")));
@@ -8483,7 +8486,9 @@ final class Tools {
         String action = a.optString("action", "open").trim().toLowerCase(Locale.ROOT);
         if (action.startsWith("pass")) PassportActivity.open(act(), null, false);
         else if (action.startsWith("sign")) PassportActivity.open(act(), null, true);
-        else StudioActivity.open(act(), null, action.startsWith("coll") ? "collage" : action.startsWith("print") ? "print" : action.startsWith("card") ? "card" : null);
+        else StudioActivity.open(act(), null, action.startsWith("coll") ? "collage" : action.startsWith("print") ? "print" : action.startsWith("card") ? "card"
+                : action.startsWith("portrait") ? "portrait" : action.startsWith("erase") ? "erase" : action.startsWith("spot") ? "spot"
+                : action.startsWith("touch") ? "touch" : action.startsWith("big") || action.startsWith("up") ? "big" : null);
         return ok().put("opened", action.startsWith("pass") ? "passport photo" : action.startsWith("sign") ? "signature cleaner" : "photo studio")
                 .put("next", "Say one short Telugu line only (e.g. 'స్టూడియో రెడీ, ఫోటో ఎంచుకోండి'); the studio itself hears his next words like 'వెలుగు పెంచు', 'సేవ్'.").toString();
     }

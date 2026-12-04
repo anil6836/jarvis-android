@@ -290,7 +290,7 @@ final class StudioFx {
     static final class Fix {
         final Adj adj = new Adj();
         final List<String> did = new ArrayList<>();
-        float meanY, spread, noise, sharpness, cast;
+        float meanY, spread, noise, sharpness, cast, sat;
     }
 
     /** ✨ One touch: the picture's own numbers (light, spread, colour cast, grain, softness) → slider values. */
@@ -323,6 +323,7 @@ final class StudioFx {
         double mr = sr / (double) n, mg = sg / (double) n, mb = sb / (double) n;
         f.cast = (float) ((mb - mr) / Math.max(1, mg));
         float sat = satSum / (float) n / 255f;
+        f.sat = sat;
         if (Math.abs(f.cast) > 0.06f && sat < 0.35f) { a.warmth = clampf(f.cast * 160, -25, 25); f.did.add(a.warmth > 0 ? "నీలి రంగు తగ్గింపు" : "పసుపు రంగు తగ్గింపు"); }
         if (sat < 0.16f) { a.color = 22; f.did.add("రంగు"); } else if (sat < 0.3f) a.color = 10;
         f.noise = noiseLevel(px, w, h);
@@ -858,6 +859,14 @@ final class StudioFx {
         if (has(w, "మళ్ళీ ముందుకి", "రీడు", "redo")) return new String[]{"redo", ""};
         java.util.regex.Matcher m = Pattern.compile("(?:రాయి|అక్షరాలు|టెక్స్ట్|text|write)\\s*[:：]?\\s*(.+)").matcher(w.trim());
         if (m.find() && !m.group(1).trim().isEmpty() && m.start() == 0) return new String[]{"text", m.group(1).trim()};
+        // 📱 build 4 (on-phone AI)
+        if (has(w, " 3d ", "3డి", "త్రీడీ", "త్రీ డీ")) return new String[]{"photo3d", ""};
+        if (has(w, "పోర్ట్రెయిట్", "పోర్ట్రైట్", "portrait", "బోకే", "bokeh")) return new String[]{"portrait", ""};
+        if (has(w, "చెరుపు", "చెరిపి", "చెరిపే", "erase", "remove object", "వస్తువు తీసేయి")) return new String[]{"erase", ""};
+        if (has(w, "మచ్చ", "గీతలు", "దుమ్ము", "scratch", "spot", "blemish")) return new String[]{"spot", ""};
+        if (has(w, "టచ్ అప్", "టచ్-అప్", "టచప్", "touch up", "touch-up", "touchup", "ముఖం మెరుగు", "స్కిన్ స్మూత్", "చర్మం")) return new String[]{"touch", ""};
+        if (has(w, " 2x ", "2×", "రెండు రెట్లు", "పెద్దది చేయి", "పెద్దగా చేయి", "upscale", "enlarge")) return new String[]{"big", ""};
+        if (has(w, "సలహా", "advice", "ఏం సరిచేయాలి")) return new String[]{"advice", ""};
         if (has(w, "పాస్‌పోర్ట్", "పాస్ పోర్ట్", "passport", "వీసా ఫోటో", "visa photo")) return new String[]{"passport", ""};
         if (has(w, "ప్రింట్", "print")) return new String[]{"print", ""};
         if (has(w, "కొలాజ్", "collage")) return new String[]{"collage", ""};

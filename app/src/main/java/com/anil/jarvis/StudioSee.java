@@ -24,7 +24,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * 👁️ What the studio sees in a photo, on the phone (ML Kit; nothing leaves the phone; camera + studio build 2):
  * faces as boxes only (nobody is named), the face's eyes / chin for passport cutting, and printed words (to find
- * number plates / addresses to hide, and to notice a document that must not be edited). Call from a worker thread.
+ * number plates / addresses to hide, and to notice a document that must not be edited), and (build 4) every face's
+ * eyes / mouth for a light touch-up. Call from a worker thread.
  */
 final class StudioSee {
     private StudioSee() {}
@@ -66,6 +67,41 @@ final class StudioSee {
                 Float l = f.getLeftEyeOpenProbability(), r = f.getRightEyeOpenProbability(), s = f.getSmilingProbability();
                 if (l != null && r != null) { float e = Math.min(l, r); out[1] = out[1] < 0 ? e : Math.min(out[1], e); }
                 if (s != null) out[2] = Math.max(out[2], s);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            try { d.close(); } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    /** 😊 Every face (build 4): its box, eyes and mouth, 0..1 of the picture (for a light touch-up; nobody is named). */
+    static List<StudioRender.Skin> skin(Bitmap b) {
+        List<StudioRender.Skin> out = new ArrayList<>();
+        FaceDetector d = FaceDetection.getClient(new FaceDetectorOptions.Builder()
+                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                .setMinFaceSize(0.04f)
+                .build());
+        try {
+            List<Face> fs = Tasks.await(d.process(InputImage.fromBitmap(b, 0)), 20, TimeUnit.SECONDS);
+            float W = b.getWidth(), H = b.getHeight();
+            for (Face f : fs) {
+                Rect r = f.getBoundingBox();
+                StudioRender.Skin s = new StudioRender.Skin();
+                s.l = Math.max(0, r.left / W); s.t = Math.max(0, r.top / H); s.r = Math.min(1, r.right / W); s.b = Math.min(1, r.bottom / H);
+                FaceLandmark le = f.getLandmark(FaceLandmark.LEFT_EYE), re = f.getLandmark(FaceLandmark.RIGHT_EYE);
+                if (le != null && re != null) {
+                    s.eyes = true;
+                    s.lx = le.getPosition().x / W; s.ly = le.getPosition().y / H; s.rx = re.getPosition().x / W; s.ry = re.getPosition().y / H;
+                }
+                FaceLandmark ml = f.getLandmark(FaceLandmark.MOUTH_LEFT), mr = f.getLandmark(FaceLandmark.MOUTH_RIGHT), mb = f.getLandmark(FaceLandmark.MOUTH_BOTTOM);
+                if (ml != null && mr != null && mb != null) {
+                    s.mouth = true;
+                    s.mlx = ml.getPosition().x / W; s.mly = ml.getPosition().y / H; s.mrx = mr.getPosition().x / W; s.mry = mr.getPosition().y / H;
+                    s.mbx = mb.getPosition().x / W; s.mby = mb.getPosition().y / H;
+                }
+                if (s.r - s.l > 0.01f) out.add(s);
             }
         } catch (Exception ignored) {
         } finally {
