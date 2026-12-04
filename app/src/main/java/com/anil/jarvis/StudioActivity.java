@@ -629,6 +629,7 @@ public class StudioActivity extends Activity implements StudioView.Listener {
             default: view.mode(StudioView.EDIT);
         }
         if (!tool.equals("text") && !tool.equals("sticker")) view.select(-1);
+        if (tool.equals("looks") && !was.equals("looks")) lookThumbs = null; // (small pictures of the edit as it is now)
         tabs();
         panel();
         boolean framesChange = was.equals("crop") || was.equals("hide") || was.equals("point") || tool.equals("crop") || tool.equals("hide") || tool.equals("point");
