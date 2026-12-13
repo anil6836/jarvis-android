@@ -1167,6 +1167,35 @@ public class SettingsActivity extends Activity {
         String tm0 = prefs.typingMode();
         typingMode.check("name".equals(tm0) ? 72 : "silent".equals(tm0) ? 73 : 71);
         box.addView(typingMode);
+        if (!prefs.homeMode()) { // 🎬 (14 Dec) a video / a movie: news and messages kept, asked after it
+            Switch vq = toggle("🎬 వీడియో / పాట నడుస్తుంటే వార్తలు, మెసేజ్‌లు చదవకు: దాచి, అయ్యాక \"చదవమంటారా?\" అని అడుగు", Cinema.videoSwitch(this));
+            vq.setOnCheckedChangeListener((sw0, on) -> Cinema.setVideoSwitch(this, on));
+            TextView sl = Ui.text(this, "🎵 పాట వింటున్నప్పుడు (Spotify, JioSaavn, Gaana, Wynk, YouTube Music… · YouTube యాప్ = వీడియోలాగే) వార్త / మెసేజ్ వస్తే:", 15, Ui.TEXT);
+            sl.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 2));
+            box.addView(sl);
+            RadioGroup songMode = new RadioGroup(this);
+            songMode.addView(radio(151, "⏸ పాటను కాసేపు ఆపి చదువు, తర్వాత పాట మళ్ళీ"));
+            songMode.addView(radio(152, "🔉 పాట సౌండ్ తగ్గించి చదువు (పాతలాగే)"));
+            songMode.addView(radio(153, "🎬 వీడియోలాగే దాచి, పాట ఆపాక అడుగు"));
+            String sm0 = Cinema.songMode(this);
+            songMode.check(Cinema.SONG_DUCK.equals(sm0) ? 152 : Cinema.SONG_KEEP.equals(sm0) ? 153 : 151);
+            songMode.setOnCheckedChangeListener((g, id) -> Cinema.setSongMode(this, id == 152 ? Cinema.SONG_DUCK : id == 153 ? Cinema.SONG_KEEP : Cinema.SONG_PAUSE));
+            box.addView(songMode);
+            Switch tg = toggle("🔔 దాచేటప్పుడు చిన్న టింగ్ సౌండ్ + ⌚ వాచ్ వైబ్రేషన్", Cinema.tingSwitch(this));
+            tg.setOnCheckedChangeListener((sw0, on) -> Cinema.setTingSwitch(this, on));
+            final TextView cine = button("", null);
+            Runnable cineText = () -> cine.setText(Cinema.on(this) ? "⏹ సినిమా మోడ్ ఆఫ్ చేయి (" + Cinema.clock(Cinema.until(this)) + " వరకు ఆన్‌లో ఉంది)"
+                    : "🎬 సినిమా మోడ్ ఆన్ (3 గంటలు: TV లో సినిమా చూసేటప్పుడు)");
+            cineText.run();
+            cine.setOnClickListener(v -> {
+                if (Cinema.on(this)) Cinema.stop(this);
+                else Cinema.start(this, Cinema.DEFAULT_MIN);
+                cineText.run();
+            });
+            TextView cn = Ui.text(this, "📞 కాల్స్, 🆘 SOS, 👵 అమ్మగారి అలర్ట్లు, 🏍️ డ్రైవింగ్: ఎప్పటిలాగే. స్విచ్ ఆఫ్ చేస్తే అంతా పాతలాగే.", 13, Ui.MUTED);
+            cn.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 4));
+            box.addView(cn);
+        }
         readNews = toggle("📰 Way2News వార్త వచ్చిన వెంటనే చదివి వినిపించు", prefs.readNews());
         newsPlaces = field("📍 లోకల్ వార్తల ప్రాంతాలు (కామాతో: రాష్ట్రాలు, జిల్లాలు, ఊర్లు)", prefs.newsPlaces(), false);
         newsPlaces.setHint("తెలంగాణ, ఆంధ్రప్రదేశ్, మీ జిల్లా, మీ ఊరు");

@@ -110,8 +110,8 @@ final class SpeedGroups {
                         "అనువాద", "భాషలో", "చిట్కా", "కొత్త విషయం", "పదం", "ట్రిప్", "diary", "trip", "festival", "holiday", "birthday", "anniversary", "list",
                         "shopping", "keys", "report", "card", "letter", "complaint", "cook", "recipe", "hindi", "english", "translate",
                         "translation", "tip", "fact", "word"});
-        group("info", "cricket updates, new movies and OTT, air quality, local news, WhatsApp group summary, parcels and deliveries",
-                new String[]{"cricket_watch", "new_movies", "air_quality", "local_news", "group_summary", "parcels"},
+        group("info", "cricket updates, new movies and OTT, cinema mode (news / messages kept while he watches a movie), air quality, local news, WhatsApp group summary, parcels and deliveries",
+                new String[]{"cricket_watch", "new_movies", "cinema_mode", "air_quality", "local_news", "group_summary", "parcels"},
                 new String[]{"క్రికెట్", "స్కోర్", "మ్యాచ్", "సినిమా", "కాలుష్య", "గాలి", "గ్రూప్", "పార్సిల్", "డెలివరీ", "వార్తలు", "cricket",
                         "score", "match", "movie", "movies", "ott", "pollution", "air", "aqi", "group", "parcel", "delivery", "news"});
         group("docs", "his documents and books (ask, read aloud), 📚 the book library (racks, search any book, read aloud / in Telugu), scanning papers, visiting cards to contacts, shopping and searching inside apps, "

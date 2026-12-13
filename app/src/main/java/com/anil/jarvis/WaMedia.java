@@ -44,6 +44,9 @@ final class WaMedia {
 
     private static volatile MediaPlayer player;
 
+    /** 🎬 A WhatsApp voice note / video sound is playing through Jarvis now (Cinema: Jarvis's own sound, not "a video"). */
+    static boolean busy() { return player != null; }
+
     /** Initial place for the folder picker: Android/media/com.whatsapp/WhatsApp/Media. */
     static Uri pickerStart() {
         return DocumentsContract.buildDocumentUri("com.android.externalstorage.documents",

@@ -73,6 +73,19 @@ public class NotifyListener extends NotificationListenerService {
     /** The running listener (Jarvis's watch alerts look a notification up by its key), or null. */
     static volatile NotifyListener self;
 
+    /** 🎬 Something changed for the kept news / messages (సినిమా మోడ్ off, a switch, "ఇప్పుడే చెప్పు"): look again soon. */
+    static void kick() {
+        NotifyListener l = self;
+        if (l != null) l.main.post(() -> l.wake(1500));
+    }
+
+    /** 🎬 Chat messages kept now while a video plays or సినిమా మోడ్ is on (for the note's count). */
+    static int heldCount() {
+        int n = 0;
+        synchronized (queue) { for (Pending q : queue.values()) if (q.held) n += q.texts.size(); }
+        return n;
+    }
+
     /** Jarvis's own notification with this key, if it is still up. */
     static StatusBarNotification active(String key) {
         NotifyListener l = self;
@@ -190,6 +203,10 @@ public class NotifyListener extends NotificationListenerService {
             } catch (Exception ignored) {}
         }
         CallCare.restoreIfLeft(this); // 📞 a ring left softer / silent by a call that ended while Jarvis was away
+        try { // 🎬 సినిమా మోడ్'s end set again, and headlines kept before a restart: asked when the video is over
+            Cinema.arm(this);
+            if (Cinema.on(this) || Cinema.newsCount(this) > 0) { Cinema.note(this); wake(15000); }
+        } catch (Throwable ignored) {}
         try {
             StatusBarNotification[] active = getActiveNotifications();
             if (active != null) for (StatusBarNotification sbn : active) { add(sbn); notePlayer(sbn); }
@@ -352,6 +369,12 @@ public class NotifyListener extends NotificationListenerService {
             if (newsSaid.containsKey(said)) return; // the same story posted again
             newsSaid.put(said, now);
         }
+        if (Cinema.quiet(this)) { // 🎬 a video / song playing, or సినిమా మోడ్: kept, and asked about when it is over
+            Cinema.keepNews(this, sbn.getPackageName(), said);
+            wake(15000);
+            return;
+        }
+        Cinema.beforeTalk(this); // 🎵 a song playing and he chose "pause": it stops a moment, and plays on after
         Announcer.chat(this, "Way2News వార్త: " + said);
     }
 
@@ -481,6 +504,10 @@ public class NotifyListener extends NotificationListenerService {
         /** The sender's picture on the notification (for the top card), or null. */
         android.graphics.drawable.Icon photo;
         boolean group, canReply, rested;
+        /** 🎬 Kept now while a video plays / సినిమా మోడ్ is on. */
+        boolean held;
+        /** 🎬 It was kept: "మీరు వీడియో చూస్తున్నప్పుడు" (said before it), or null. */
+        String heldWhy;
         int id;
         final List<String> texts = new ArrayList<>();
         long firstAt, lastAt;
@@ -491,7 +518,7 @@ public class NotifyListener extends NotificationListenerService {
     /** Chats waiting in line to be said soon (not the ones kept while he rests): a page being read waits for them too. */
     static boolean waiting() {
         synchronized (queue) {
-            for (Pending q : queue.values()) if (!q.rested) return true;
+            for (Pending q : queue.values()) if (!q.rested && !q.held) return true;
             return false;
         }
     }
@@ -542,9 +569,19 @@ public class NotifyListener extends NotificationListenerService {
     private final Runnable dispatcher = this::dispatch;
     private long nextAllowed;
 
+    /** When the dispatcher runs next (0: not set). */
+    private long dispatchAt;
+
     private void schedule(long ms) {
         main.removeCallbacks(dispatcher);
         main.postDelayed(dispatcher, ms);
+        dispatchAt = System.currentTimeMillis() + ms;
+    }
+
+    /** As schedule(), but never later than a run already set (a kept headline must not hold back a chat's turn). */
+    private void wake(long ms) {
+        long now = System.currentTimeMillis();
+        if (dispatchAt == 0 || dispatchAt < now || now + ms < dispatchAt) schedule(ms);
     }
 
     /** The messages in this notification that are new since last time (never his own replies). */
@@ -597,19 +634,57 @@ public class NotifyListener extends NotificationListenerService {
 
     /** Says the oldest waiting chat when Jarvis is free; tries again every few seconds while he talks or is in a call. */
     private void dispatch() {
+        dispatchAt = 0;
         long now = System.currentTimeMillis();
         Pending next = null;
+        Prefs p = new Prefs(this);
+        boolean night = p.night() && !p.driving();
+        boolean resting = Rest.resting(this);
+        // 🎬 a video / song playing, or సినిమా మోడ్: the chats are kept (not said) and asked about when it is over
+        boolean hush = !night && !resting && Cinema.quiet(this);
+        String why = hush ? Cinema.why(this) : null;
+        boolean released = false;
         synchronized (queue) {
-            boolean resting = Rest.resting(this);
             for (Iterator<Pending> it = queue.values().iterator(); it.hasNext(); ) {
                 Pending q = it.next();
                 if (resting) { q.rested = true; continue; } // sleeping after duty: they wait until he wakes
-                if (!q.rested && now - q.firstAt > 30 * 60000L) { // busy for half an hour: too late to announce; it waits under 📬
+                if (hush) { if (!q.held) { q.held = true; if (q.heldWhy == null) q.heldWhy = why; } continue; }
+                if (q.held) { q.held = false; released = true; } // (the video is over: in turn now, still "while you watched")
+                if (!q.rested && q.heldWhy == null && now - q.firstAt > 30 * 60000L) { // busy for half an hour: too late to announce; it waits under 📬
                     note(q.app, q.from, "చెప్పలేకపోయాను: అరగంట పాటు కాల్ / మాటల్లో ఉన్నారు · 📬 లో ఉంది (\"చదువు\" అంటే చదువుతాను)");
                     try { LaterMessages.add(this, q.app, q.from, q.pkg, q.key, q.id, q.texts, q.group, mediaOf(q), q.firstAt); } catch (Exception ignored) {}
                     it.remove();
                 }
             }
+        }
+        if (hush) {
+            int held = heldCount();
+            if (held > heldBefore) Cinema.kept(this); // the note's count, and D's ting / watch buzz
+            heldBefore = held;
+            synchronized (queue) {
+                if (!queue.isEmpty()) {
+                    Pending first = queue.values().iterator().next();
+                    note(first.app, first.from, "దాచాను: " + why + " వచ్చింది, అయ్యాక \"చదవమంటారా?\" అని అడుగుతాను");
+                }
+            }
+            if (held > 0 || Cinema.newsCount(this) > 0) schedule(15000); // (looks again: is the video over?)
+            return;
+        }
+        heldBefore = 0;
+        if (released) Cinema.note(this);
+        // 🎬 headlines kept during the video: asked about first, once
+        if (!resting && Cinema.newsCount(this) > 0) {
+            if (night) Cinema.dropNews(this); // (news is never read at night, as before)
+            else if (busyNow(p, now)) { schedule(3000); return; }
+            else {
+                Cinema.beforeTalk(this); // (🎵 a song started since: paused a moment, if he chose that)
+                sayKeptNews(p);
+                nextAllowed = now + 8000;
+                synchronized (queue) { if (!queue.isEmpty()) schedule(8000); }
+                return;
+            }
+        }
+        synchronized (queue) {
             if (queue.isEmpty()) return;
             if (resting) {
                 Pending first = queue.values().iterator().next();
@@ -620,22 +695,62 @@ public class NotifyListener extends NotificationListenerService {
             for (Pending q : queue.values()) if (now - q.lastAt >= 2500) { next = q; break; }
         }
         if (next == null) { schedule(1500); return; }
-        Prefs p = new Prefs(this);
-        if (p.night() && !p.driving()) {
+        if (night) {
             synchronized (queue) { queue.clear(); }
             note(next.app, next.from, "చదవలేదు: నైట్ మోడ్ ఆన్‌లో ఉంది");
+            Cinema.note(this);
             return;
         }
-        if (MainActivity.busyTalking() || TopCard.busy() || JarvisCamera.open || CallControl.busyWithCall() || now < nextAllowed || FindPhone.running()
-                || SheetActivity.open && !p.homeMode()) { // (his phone: not over the panel he opened; it waits till it closes)
+        if (busyNow(p, now)) {
             note(next.app, next.from, "వరుసలో ఉంది: " + (CallControl.busyWithCall() ? "కాల్ అయ్యాక" : "ఇప్పటి మాటలు అయ్యాక") + " చెప్తాను");
             schedule(3000);
             return;
         }
         synchronized (queue) { queue.remove(next.key); }
+        Cinema.beforeTalk(this); // 🎵 a song playing and he chose "pause": it stops while Jarvis asks, and plays on after
         announce(next, p);
         nextAllowed = now + 8000; // give the panel time to start speaking before the next one
         synchronized (queue) { if (!queue.isEmpty()) schedule(8000); }
+    }
+
+    /** 🎬 The kept chats' message count at the last look (more now: something new was kept → D). */
+    private int heldBefore;
+
+    /** Jarvis can't start a new announcement now (a talk, a card, the camera, a call, the panel he opened). */
+    private boolean busyNow(Prefs p, long now) {
+        return MainActivity.busyTalking() || TopCard.busy() || JarvisCamera.open || CallControl.busyWithCall() || now < nextAllowed || FindPhone.running()
+                || SheetActivity.open && !p.homeMode(); // (his phone: not over the panel he opened; it waits till it closes)
+    }
+
+    /** 🎬 Chats kept during a video / సినిమా మోడ్ and not said yet (held now, or in line after it). */
+    static int keptWaiting() {
+        int n = 0;
+        synchronized (queue) { for (Pending q : queue.values()) if (q.heldWhy != null) n++; }
+        return n;
+    }
+
+    /**
+     * 🎬 "Sir, మీరు వీడియో చూస్తున్నప్పుడు Way2News లో 3 వార్తలు వచ్చాయి. చదవమంటారా?" on the usual card (or the watch), the
+     * headlines going to the brain for when he says yes.
+     */
+    private void sayKeptNews(Prefs p) {
+        List<String[]> kept = Cinema.takeNews(this);
+        if (kept.isEmpty()) return;
+        Pending q = new Pending();
+        q.key = "jarvis-kept-news";
+        q.pkg = kept.get(0)[1];
+        q.app = "Way2News";
+        q.from = "Way2News";
+        q.id = 0;
+        long first = 0;
+        try { first = Long.parseLong(kept.get(0)[3]); } catch (Exception ignored) {}
+        q.firstAt = first > 0 ? first : System.currentTimeMillis();
+        q.lastAt = System.currentTimeMillis();
+        for (String[] k : kept) q.texts.add(k[0]);
+        String why = kept.get(0)[2].isEmpty() ? "మీరు వీడియో చూస్తున్నప్పుడు" : kept.get(0)[2];
+        String[] w = Cinema.newsWords(p.name(), why, q.texts);
+        note(q.app, "", "చెప్పాను: " + why + " వచ్చిన " + q.texts.size() + " వార్తలు");
+        deliver(q, "Way2News", w[0], w[1], w[2], null, q.texts.size(), 0);
     }
 
     /** "Ravi నుంచి WhatsApp లో 3 మెసేజ్‌లు వచ్చాయి. చదవమంటారా?" and the texts go to the brain for when he says yes. */
@@ -646,7 +761,8 @@ public class NotifyListener extends NotificationListenerService {
         if (last.length() > 220) last = last.substring(0, 220) + "…";
         // First only who and where; the message itself is read only if Anil says yes.
         String who = from.isEmpty() ? app : from;
-        String where = (q.rested ? "మీరు పడుకున్నప్పుడు " : "") + (q.group ? who + " గ్రూప్‌లో" : who + " నుంచి " + app + " లో");
+        String where = (q.rested ? "మీరు పడుకున్నప్పుడు " : q.heldWhy != null ? q.heldWhy + " " : "") // (🎬 "మీరు వీడియో చూస్తున్నప్పుడు")
+                + (q.group ? who + " గ్రూప్‌లో" : who + " నుంచి " + app + " లో");
         String body = withoutSender(last); // "Ravi: 📷 Photo" -> "📷 Photo"
         String media = count == 1 && q.pkg.startsWith("com.whatsapp") ? mediaKind(body) : null;
         String reply = " Then ask 'రిప్లై ఇవ్వమంటారా?'. If he dictates a reply, read it back and ask 'పంపమంటారా?', send with reply_to_notification (id "
@@ -688,12 +804,17 @@ public class NotifyListener extends NotificationListenerService {
                     + "(whatsapp_media works on the newest one). If he says no, just say సరే. "
                     + "After reading, ask 'రిప్లై ఇవ్వమంటారా?'. If he dictates a reply, read it back and ask 'పంపమంటారా?', send only after he says send.]";
         }
+        deliver(q, who, say, ask, context, media, count, id);
+    }
+
+    /** On his watch when the phone is in his pocket (W16), else on the phone (the card, or by voice when locked). */
+    private void deliver(Pending q, String who, String say, String ask, String context, String media, int count, int id) {
+        String app = q.app, from = q.from;
         if (WatchHub.routeToWatch(this, false)) { // the phone is in his pocket and the watch on his wrist: told and answered there (W16)
             note(app, from, "వాచ్‌లో చెప్పాను ⌚" + (count > 1 ? " · " + count + " మెసేజ్‌లు కలిపి" : ""));
-            final String fSay = say, fAsk = ask, fContext = context, fMedia = media, fWho = who;
             WatchHub.announce(this, say, ask, context, () -> { // the watch couldn't be reached after all: on the phone
                 note(app, from, "వాచ్ అందలేదు: ఫోన్‌లో చెప్పాను");
-                toPhone(q, fWho, fSay, fAsk, fContext, fMedia, count, id);
+                toPhone(q, who, say, ask, context, media, count, id);
             });
             return;
         }
@@ -770,6 +891,8 @@ public class NotifyListener extends NotificationListenerService {
                 while (cur.texts.size() > 12) cur.texts.remove(0);
                 cur.firstAt = Math.min(cur.firstAt, q.firstAt);
                 cur.rested |= q.rested;
+                cur.held |= q.held;
+                if (cur.heldWhy == null) cur.heldWhy = q.heldWhy;
                 if (cur.photo == null) cur.photo = q.photo;
             }
         }

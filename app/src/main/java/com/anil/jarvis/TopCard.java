@@ -600,6 +600,7 @@ final class TopCard {
     /** The card's title line. */
     private String title() {
         if (MSG.equals(m.kind) && m.laterAll) return "📬 తర్వాత మెసేజ్‌లు";
+        if (MSG.equals(m.kind) && NotifyListener.newsApp(m.pkg, m.app)) return "📰 " + m.app; // (🎬 the headlines kept during a video)
         if (MSG.equals(m.kind)) return "💬 " + m.from + (m.group ? " గ్రూప్" : "");
         if (PANEL.equals(m.kind)) return "🤖 Jarvis";
         if (!m.title.isEmpty()) return m.title;
@@ -613,7 +614,7 @@ final class TopCard {
             b.append(m.app);
             long ago = m.postedAt > 0 ? (System.currentTimeMillis() - m.postedAt) / 60_000 : 0;
             b.append(" · ").append(ago < 1 ? "ఇప్పుడే" : ago + " ని. క్రితం");
-            if (m.texts.size() > 1) b.append(" · ").append(m.texts.size()).append(" మెసేజ్‌లు");
+            if (m.texts.size() > 1) b.append(" · ").append(m.texts.size()).append(NotifyListener.newsApp(m.pkg, m.app) ? " వార్తలు" : " మెసేజ్‌లు");
         } else if (CALL.equals(m.kind)) {
             b.append(m.sub.isEmpty() ? "కాల్ వస్తోంది" : m.sub);
             return b.toString(); // (no 📬 count on a ringing call)

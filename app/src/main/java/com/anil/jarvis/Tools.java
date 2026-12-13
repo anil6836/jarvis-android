@@ -726,6 +726,11 @@ final class Tools {
         DEFS.add(new Def("night_mode",
                 "'గుడ్ నైట్' = on: phone quiet (Do Not Disturb or vibrate), low brightness, nothing read aloud, optional wake-up alarm. 'గుడ్ మార్నింగ్' = off: sound back on, then brief him.",
                 schema(new String[][]{{"on", "boolean", "true for good night, false for good morning"}, {"alarm", "string", "Optional wake-up time 'HH:mm' (24h)"}}, "on")));
+        DEFS.add(new Def("cinema_mode",
+                "🎬 'సినిమా మోడ్ ఆన్' (a movie on the TV): for 3 hours (or the hours he says) Way2News headlines and chat messages are not read aloud; "
+                        + "they are kept and he is asked 'చదవమంటారా?' after it. Calls, SOS and Amma's alerts come as usual. 'సినిమా మోడ్ ఆఫ్' = off now "
+                        + "(the kept ones are asked then). (A video playing on the phone itself is already kept by itself: no need for this.)",
+                schema(new String[][]{{"on", "boolean", "true = on, false = off"}, {"hours", "number", "Optional: how many hours (default 3)"}}, "on")));
         DEFS.add(new Def("find_phone",
                 "Anil cannot find his phone ('ఎక్కడున్నావ్?', 'where are you'): ring loudly and blink the flashlight (action ring, the default). "
                         + "From another phone he can send his secret code by SMS or WhatsApp and this phone rings even on silent: "
@@ -1395,6 +1400,7 @@ final class Tools {
             case "watch_tools": return "⌚ …";
             case "food_app": return "వెతుకుతున్నాను…";
             case "night_mode": return "నైట్ మోడ్…";
+            case "cinema_mode": return "🎬 సినిమా మోడ్…";
             case "find_phone": return "ఇక్కడే ఉన్నాను!";
             case "add_expense": return "ఖర్చు రాస్తున్నాను…";
             case "bike_range": return "రేంజ్ లెక్కపెడుతున్నాను…";
@@ -1667,6 +1673,7 @@ final class Tools {
                 case "food_app": return foodApp(a.optString("app"), a.optString("query"));
                 case "driving_mode": return drivingMode(a.optBoolean("on", true), a.optString("destination", ""));
                 case "night_mode": return nightMode(a.optBoolean("on", true), a.optString("alarm", ""));
+                case "cinema_mode": return cinemaMode(a.optBoolean("on", true), a.optDouble("hours", 0));
                 case "find_phone": return findPhone(a);
                 case "add_expense": return addExpense(a.optDouble("amount", 0), a.optString("what", ""), a.optString("shop", ""),
                         a.optString("category", ""), a.optString("date", ""));
@@ -4686,6 +4693,23 @@ final class Tools {
             o.put("next", "Sound is back on. Now give him a short good-morning briefing: call get_weather and list_reminders / calendar_events for today, then say it in 3-4 sentences.");
         }
         return o.toString();
+    }
+
+    /** 🎬 సినిమా మోడ్ on (3 hours, or his hours) / off. */
+    private String cinemaMode(boolean on, double hours) throws Exception {
+        if (prefs.homeMode()) return err("tablet", "Cinema mode is for Anil's phone, not the home tablet.");
+        if (!on) {
+            boolean was = Cinema.on(act());
+            int kept = Cinema.newsCount(act()) + NotifyListener.keptWaiting();
+            Cinema.stop(act());
+            return ok().put("cinema_mode", false).put("was_on", was).put("kept_items", kept)
+                    .put("note", kept > 0 ? "Tell him: సరే, సినిమా మోడ్ ఆఫ్. దాచినవి ఇప్పుడు అడుగుతాను." : "Tell him: సరే, సినిమా మోడ్ ఆఫ్.").toString();
+        }
+        int minutes = hours > 0 && !Double.isNaN(hours) ? (int) Math.round(hours * 60) : Cinema.DEFAULT_MIN;
+        String until = Cinema.start(act(), minutes);
+        return ok().put("cinema_mode", true).put("until", until)
+                .put("note", "Tell him in one or two short sentences: until " + until + " news and messages are not read aloud; they are kept and he is "
+                        + "asked after it; calls, SOS and Amma's alerts come as usual; 'సినిమా మోడ్ ఆఫ్' ends it sooner.").toString();
     }
 
     private String findPhone(JSONObject a) throws Exception {
