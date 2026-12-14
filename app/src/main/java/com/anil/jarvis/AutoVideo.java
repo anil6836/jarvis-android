@@ -84,12 +84,16 @@ final class AutoVideo {
         String music = "", musicName = "";   // his song ("" = Jarvis's own music)
         String mood = "";          // own music's mood ("" = the template's)
         String styleUri = "";      // 7 · a video whose cutting pace to follow
+        String mode = "";          // "" = make the video, "handoff" = 📤 picks for another editor (A), "kit" = 📦 the edit kit (B)
+        String editor = "";        // A / B: the editor app's package ("" = ask when he taps)
+        boolean kitVideo = true;   // B: Jarvis's own video too (the rough cut)
+        String project = "";       // B from the editor: this saved project (no picking)
 
         JSONObject pack() {
             try {
                 return new JSONObject().put("said", said).put("template", template).put("target", targetMs).put("reel", reel).put("narrate", narrate)
                         .put("cloud", narrCloud).put("privacy", privacy).put("pack", pack).put("music", music).put("music_name", musicName)
-                        .put("mood", mood).put("style", styleUri);
+                        .put("mood", mood).put("style", styleUri).put("mode", mode).put("editor", editor).put("kit_video", kitVideo).put("project", project);
             } catch (Exception e) { return new JSONObject(); }
         }
 
@@ -109,6 +113,10 @@ final class AutoVideo {
                 o.musicName = j.optString("music_name");
                 o.mood = j.optString("mood");
                 o.styleUri = j.optString("style");
+                o.mode = j.optString("mode");
+                o.editor = j.optString("editor");
+                o.kitVideo = j.optBoolean("kit_video", true);
+                o.project = j.optString("project");
             } catch (Exception ignored) {}
             return o;
         }
@@ -121,6 +129,9 @@ final class AutoVideo {
         Uri pdf, collage;
         final List<Uri> packed = new ArrayList<>();
         String packWhere = "";
+        final List<Uri> handUris = new ArrayList<>();     // A: what goes to the other editor, in order
+        final List<String> handMimes = new ArrayList<>();
+        EditKit.Kit kit;                                   // B
     }
 
     /** A photo / clip found for the video. */
@@ -144,6 +155,7 @@ final class AutoVideo {
         if (o.privacy) a.privacy = true;
         if (o.pack) a.pack = true;
         VideoIn.Stop stop = pr::stop;
+        final boolean light = "handoff".equals(o.mode); // (A: only the picking: no cards, music, narration, grids)
 
         // 1) who / where / when
         pr.at("🪄 మీ మాటలు చూస్తున్నాను…");
@@ -297,7 +309,7 @@ final class AutoVideo {
         for (int k : pick) {
             if (used.contains(k)) continue;
             List<Integer> burst = null;
-            if (stopsMade < 2 && !media.get(k).clip) for (List<Integer> b : bursts) if (b.contains(k)) { burst = b; break; }
+            if (!light && stopsMade < 2 && !media.get(k).clip) for (List<Integer> b : bursts) if (b.contains(k)) { burst = b; break; }
             if (burst != null) {
                 int n = Math.min(16, burst.size());
                 int[] s = new int[n + 1];
@@ -308,7 +320,7 @@ final class AutoVideo {
                 stopsMade++;
             } else { slots.add(new int[]{-1, k}); used.add(k); }
         }
-        if (T.grid && slots.size() >= 10) {
+        if (!light && T.grid && slots.size() >= 10) {
             List<Integer> scores = new ArrayList<>();
             for (int[] s : slots) if (s[0] == -1 && !media.get(s[1]).clip) scores.add(media.get(s[1]).score);
             scores.sort(null);
@@ -347,7 +359,7 @@ final class AutoVideo {
         pj.privacy = a.privacy;
         pj.autoLight = true;
         Set<Integer> depthSet = new HashSet<>();
-        if (("memory".equals(T.id) || "vlog".equals(T.id))) {
+        if (!light && ("memory".equals(T.id) || "vlog".equals(T.id))) {
             if (DepthMap.ready(c)) {
                 List<Integer> ph = new ArrayList<>();
                 for (int[] s : slots) if (s[0] == -1 && !media.get(s[1]).clip) ph.add(s[1]);
@@ -378,7 +390,7 @@ final class AutoVideo {
                 } else {
                     it.kind = MovieSense.PHOTO;
                     it.depth = depthSet.contains(s[1]);
-                    if (a.reel) try { Bitmap b = StudioRender.decode(c, cd.uri, 300_000L); it.focusX = MovieLook.focusX(b); b.recycle(); } catch (Exception ignored) {}
+                    if (a.reel && !light) try { Bitmap b = StudioRender.decode(c, cd.uri, 300_000L); it.focusX = MovieLook.focusX(b); b.recycle(); } catch (Exception ignored) {}
                 }
             } else if (s[0] == MovieSense.STOP) {
                 it.kind = MovieSense.STOP;
@@ -409,7 +421,7 @@ final class AutoVideo {
         String title = title(a, trip, person, festival, from);
         pj.title = title;
         pj.end = endLine(from, to);
-        if (trip != null) {
+        if (!light && trip != null) {
             String tf = trip.optString("from"), tt = trip.optString("to", trip.optString("dest"));
             List<double[]> line = MapMath.decode(trip.optString("line"));
             if (line.size() >= 2) {
@@ -429,7 +441,7 @@ final class AutoVideo {
             String to2 = tt;
             if (!to2.isEmpty()) for (MovieSense.Item it : pj.items)
                 if (it.kind <= MovieSense.CLIP && it.takenAt >= trip.optLong("end") && it.caption.isEmpty()) { it.caption = to2; break; }
-        } else if (a.recap != AutoSense.RECAP_NONE) {
+        } else if (!light && a.recap != AutoSense.RECAP_NONE) {
             Set<Long> dayset = new HashSet<>();
             for (Cand cd : cands) dayset.add(dayStart(cd.at));
             double km = 0;
@@ -466,14 +478,15 @@ final class AutoVideo {
         Map<String, Object> fitted = fitLengths(pj, a.targetMs);
         if (fitted.containsKey("dropped")) res.notes.add("✂️ " + fitted.get("dropped") + " తక్కువ మంచివి తీసేశాను (" + a.lengthText + " లో పట్టేలా).");
         short[] song = null;
-        if (!o.music.isEmpty()) {
+        if (light) { /* (A: no music) */ }
+        else if (!o.music.isEmpty()) {
             pj.music = o.music;
             pj.musicName = o.musicName;
             try { song = AudioPcm.decode(c, Uri.parse(o.music), 0, (a.targetMs + 15_000) * 1000L, stop); } catch (Exception ignored) {}
             if (pr.stop()) throw new InterruptedException();
             if (song == null || song.length == 0) { res.notes.add("🎵 మీ పాట ఫోన్ చదవలేకపోయింది: Jarvis సొంత మ్యూజిక్ పెట్టాను."); pj.music = ""; pj.musicName = ""; }
         }
-        if (pj.music.isEmpty()) {
+        if (pj.music.isEmpty() && !light) {
             pj.gen = o.mood.isEmpty() ? T.mood : o.mood;
             song = AutoSense.music(pj.gen, a.targetMs + 15_000, pj.created);
         }
@@ -484,7 +497,7 @@ final class AutoVideo {
         }
 
         // 10) narration (12): Jarvis's own lines (₹0), the phone's voice (₹0) or his voice company (cost said first on the screen)
-        if (a.narrate) {
+        if (a.narrate && !light) {
             pr.at("🎙️ కథనం తయారు చేస్తున్నాను…");
             double km = trip == null ? 0 : trip.optDouble("km", 0);
             JSONArray st = trip == null ? null : trip.optJSONArray("stops");
@@ -498,12 +511,28 @@ final class AutoVideo {
             } catch (Exception e) { res.notes.add("🎙️ కథనం గొంతు రాలేదు (" + PhotoAi.why(e) + "): కథనం లేకుండా చేశాను. ఎడిటర్‌లో మళ్ళీ ప్రయత్నించొచ్చు."); }
         }
 
+        res.proj = pj;
+        // A) 📤 only the picks, for another editor
+        if (light) {
+            for (MovieSense.Item it : pj.items) {
+                if (it.kind != MovieSense.PHOTO && it.kind != MovieSense.CLIP) continue;
+                Uri u = Uri.parse(it.uri);
+                String m = null;
+                try { m = c.getContentResolver().getType(u); } catch (Exception ignored) {}
+                res.handUris.add(u);
+                res.handMimes.add(m != null ? m : it.kind == MovieSense.CLIP ? "video/mp4" : "image/jpeg");
+            }
+            return res;
+        }
         // 11) saved, then made
         save(c, pj);
-        res.proj = pj;
-        MovieMaker.Result made = MovieMaker.make(c, pj, false, pr);
-        res.video = made.uri;
-        sp(c).edit().putString("last_project", pj.id).putString("last_video", made.uri == null ? "" : made.uri.toString()).putLong("last_at", System.currentTimeMillis()).apply();
+        if (!"kit".equals(o.mode) || o.kitVideo) {
+            MovieMaker.Result made = MovieMaker.make(c, pj, false, pr);
+            res.video = made.uri;
+            sp(c).edit().putString("last_project", pj.id).putString("last_video", made.uri == null ? "" : made.uri.toString()).putLong("last_at", System.currentTimeMillis()).apply();
+        }
+        // B) 📦 the edit kit
+        if ("kit".equals(o.mode)) res.kit = EditKit.make(c, pj, pr);
 
         // 12) the full pack (27)
         if (a.pack) {

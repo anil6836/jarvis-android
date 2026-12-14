@@ -52,7 +52,10 @@ final class MovieMaker {
         int w, h;
     }
 
-    static Result make(Context c, MovieSense.Project p, boolean preview, Progress pr) throws Exception {
+    static Result make(Context c, MovieSense.Project p, boolean preview, Progress pr) throws Exception { return make(c, p, preview, pr, null); }
+
+    /** to: a file of Jarvis's own to write (full quality, not in the gallery), for the 📦 edit kit's pieces; null = the usual. */
+    static Result make(Context c, MovieSense.Project p, boolean preview, Progress pr, File to) throws Exception {
         MovieSense.Theme th = MovieSense.theme(p.theme);
         if (p.items.isEmpty()) throw new IllegalStateException("ఫోటోలు / వీడియోలు ఏమీ లేవు");
         int[] size = MovieSense.outSize(p.aspect, preview ? 480 : p.quality);
@@ -176,8 +179,8 @@ final class MovieMaker {
         ParcelFileDescriptor pfd = null;
         RandomAccessFile raf = null;
         java.io.FileDescriptor fd;
-        if (preview) {
-            res.file = new File(c.getCacheDir(), "movie_preview.mp4");
+        if (preview || to != null) {
+            res.file = to != null ? to : new File(c.getCacheDir(), "movie_preview.mp4");
             //noinspection ResultOfMethodCallIgnored
             res.file.delete();
             raf = new RandomAccessFile(res.file, "rw");

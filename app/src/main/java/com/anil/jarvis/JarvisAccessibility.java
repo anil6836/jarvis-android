@@ -376,6 +376,59 @@ public class JarvisAccessibility extends AccessibilityService {
         return Math.max(1L, (long) dm.widthPixels * dm.heightPixels);
     }
 
+    // ------------------------------------------------------------------ 🪄 another video editor (15 Dec, his switch C)
+
+    /**
+     * One tap, in the video editor pkg that Jarvis just opened with his clips, on a button whose short label is exactly
+     * one of want; never on one whose words (on it or inside it) hold any of never (pay / Pro / sign-in / share / post /
+     * delete / export …). Prefers the lowest, rightmost one (where Next / Import sit). Returns the label tapped, "" when
+     * none is on screen now, or null when the service is off. Call from a background thread.
+     */
+    static String tapStep(String pkg, String[] want, String[] never) {
+        JarvisAccessibility s = instance;
+        if (s == null) return null;
+        AccessibilityNodeInfo root = s.windowRoot(pkg);
+        if (root == null) return "";
+        List<AccessibilityNodeInfo> all = new java.util.ArrayList<>();
+        collectLabels(root, all, 0);
+        AccessibilityNodeInfo best = null;
+        String bestLabel = "";
+        long bestScore = Long.MIN_VALUE;
+        for (AccessibilityNodeInfo n : all) {
+            String l = label(n).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{M}\\p{N} ]", "").trim();
+            if (l.isEmpty() || l.length() > 24) continue;
+            boolean good = false;
+            for (String w : want) if (l.equals(w)) { good = true; break; }
+            if (!good) continue;
+            AccessibilityNodeInfo t = clickable(n);
+            if (t == null || !t.isClickable() || !t.isEnabled() || !t.isVisibleToUser()) continue;
+            String words = (label(n) + " " + allText(t, 0)).toLowerCase(Locale.ROOT);
+            if (hasAny(words, never)) continue;
+            android.graphics.Rect r = new android.graphics.Rect();
+            t.getBoundsInScreen(r);
+            if (r.width() < 8 || r.height() < 8) continue;
+            long score = (long) r.bottom * 4 + r.right;
+            if (score > bestScore) { bestScore = score; best = t; bestLabel = label(n); }
+        }
+        if (best == null) return "";
+        return best.performAction(AccessibilityNodeInfo.ACTION_CLICK) ? bestLabel : "";
+    }
+
+    /** English words matched whole (so "ad" is not "add"); other words anywhere. */
+    private static boolean hasAny(String words, String[] never) {
+        for (String w : never) {
+            if (w.matches("[a-z ]+")) { if (java.util.regex.Pattern.compile("(?<![a-z])" + java.util.regex.Pattern.quote(w) + "(?![a-z])").matcher(words).find()) return true; }
+            else if (words.contains(w)) return true;
+        }
+        return false;
+    }
+
+    private static void collectLabels(AccessibilityNodeInfo n, List<AccessibilityNodeInfo> out, int depth) {
+        if (n == null || depth > 40 || out.size() > 400) return;
+        if (n.isVisibleToUser() && (n.getText() != null || n.getContentDescription() != null)) out.add(n);
+        for (int i = 0; i < n.getChildCount(); i++) collectLabels(n.getChild(i), out, depth + 1);
+    }
+
     // ------------------------------------------------------------------ tap "Send"
 
     /** How the send button reads / is named in the messaging and mail apps. */

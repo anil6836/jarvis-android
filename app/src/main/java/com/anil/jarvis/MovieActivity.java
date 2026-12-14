@@ -834,6 +834,21 @@ public class MovieActivity extends Activity {
             add(row(), chip("📍 ఫోటోల లొకేషన్ అనుమతి (ఊరి పేరుతో వెతకడానికి)", false, v -> requestPermissions(new String[]{Manifest.permission.ACCESS_MEDIA_LOCATION}, REQ_LOC)));
         LinearLayout go = row();
         add(go, gold(AutoVideoService.running ? "⏳ ఒక వీడియో తయారవుతోంది (నోటిఫికేషన్ చూడండి)" : "🪄 వీడియో చేయి (బ్యాక్‌గ్రౌండ్‌లో)", v -> autoGo()));
+        head("📤 వేరే వీడియో ఎడిటర్ యాప్‌లతో");
+        LinearLayout ho = row();
+        add(ho, chip("📤 A: ఎంచుకుని వేరే ఎడిటర్‌లో తెరువు", false, v -> autoHandoff()));
+        add(ho, chip("📦 B: ఎడిట్ కిట్ (ఏ ఎడిటర్‌కైనా)", false, v -> autoKit()));
+        add(ho, chip(auto.kitVideo ? "🎞️ కిట్‌తో Jarvis వీడియో కూడా: ఆన్" : "🎞️ కిట్‌తో Jarvis వీడియో: ఆఫ్", auto.kitVideo, v -> { auto.kitVideo = !auto.kitVideo; redrawAuto(); }));
+        note("A: పైన మీ మాట బట్టి మంచి ఫోటోలు / వీడియోలు ఎంచుకుని (మసకవి, ఒకేలాంటివి వదిలేసి), మీరు ఎంచుకున్న ఎడిటర్ యాప్‌ని (CapCut, VN, InShot…) వాటితో తెరుస్తుంది. "
+                + "B: Download/Jarvis/kit లో ఒక ఫోల్డర్: క్లిప్‌లు మంచి క్షణానికి కట్ చేసి (క్వాలిటీ తగ్గకుండా) 01, 02… వరుసగా, ఫోటోలు, మ్యాప్ / లెక్కల కార్డులు, తెలుగు స్టిక్కర్లు, పాట, README.");
+        boolean dr = OtherEditors.driveOn(this);
+        add(row(), chip(dr ? "🤖 C: ఆ యాప్‌లో Jarvis దిగుమతి బటన్లు నొక్కడం: ఆన్" : "🤖 C: ఆ యాప్‌లో Jarvis బటన్లు నొక్కడం: ఆఫ్", dr, v -> { OtherEditors.setDrive(this, !dr); redrawAuto(); }));
+        note("C ఆన్ చేస్తే: A / B తో ఆ యాప్ తెరిచాక Jarvis \"Next / Import / Add / Done\" లాంటి బటన్లు మాత్రమే (4 వరకు) నొక్కి కొత్త ప్రాజెక్ట్ వరకు తీసుకెళ్తుంది. "
+                + "డబ్బు / Pro / లాగిన్ / షేర్ / పోస్ట్ / సేవ్ / ఎగుమతి / డిలీట్ బటన్లు ఎప్పుడూ నొక్కదు. మీరు ఆ యాప్ వదిలితే ఆగిపోతుంది. ఆ యాప్ అప్‌డేట్ అయితే పని చేయకపోవచ్చు.");
+        if (dr && !JarvisAccessibility.enabled())
+            add(row(), chip("⚙️ Jarvis స్క్రీన్ సర్వీస్ (Accessibility) ఆన్ చేయండి", false, v -> {
+                try { startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); } catch (Exception e) { toast("Settings తెరవలేకపోయాను"); }
+            }));
         Uri last = AutoVideoService.lastVideo(this);
         if (last != null) {
             LinearLayout lv = row();
@@ -901,8 +916,78 @@ public class MovieActivity extends Activity {
         LinearLayout a6 = row();
         add(a6, chip("✍️ తెలుగు సబ్‌టైటిల్స్ (ఖర్చుతో)", false, v -> subtitlesAsk()));
         add(a6, chip("🤖 AI డైరెక్టర్ (ఖర్చుతో)", false, v -> directorAsk()));
+        LinearLayout a8 = row();
+        add(a8, chip("📤 వేరే ఎడిటర్‌లో తెరువు", false, v -> handoffNow()));
+        add(a8, chip("📦 ఎడిట్ కిట్ చేయి", false, v -> kitNow()));
         add(row(), chip("🗣️ మాటలతో ఎడిట్", false, v -> ask("ఏమి మార్చాలి? (ఉదా: మధ్యలో బోర్ కొడుతోంది / పాట మెల్లగా / 30 సెకన్లు చేయి)", "", this::talkEdit)));
         note("🗣️ ఉదా: \"మధ్యలో బోర్ కొడుతోంది\", \"పాట మెల్లగా\", \"స్టేటస్ కి చేయి\", \"స్లో మోషన్ పెట్టు\", \"రంగులు ఒకేలా\". ఫోన్‌కి అర్థం కాకపోతే మీ Jarvis మెదడుని అడుగుతాను (ఖర్చు ముందే చెప్పి).");
+    }
+
+    /** 📤 Which editor app (only the ones on his phone). */
+    private void pickEditor(java.util.function.Consumer<OtherEditors.Editor> then) {
+        List<OtherEditors.Editor> eds = OtherEditors.list(this);
+        if (eds.isEmpty()) { message("ఫోన్‌లో వీడియో ఎడిటర్ యాప్ ఏదీ కనిపించలేదు (CapCut, VN, InShot, KineMaster…). Play Store నుంచి మీరే వేసుకోవచ్చు: Jarvis యాప్‌లు వేయదు."); return; }
+        String[] names = new String[eds.size()];
+        for (int i = 0; i < names.length; i++) names[i] = eds.get(i).label + (eds.get(i).activity.isEmpty() ? " (యాప్ మాత్రమే తెరుస్తుంది)" : "");
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("📤 ఏ ఎడిటర్?").setItems(names, (d, i) -> then.accept(eds.get(i))).show();
+    }
+
+    /** 📤 A from the 🪄 screen: Jarvis picks in the background; the note opens the editor. */
+    private void autoHandoff() {
+        if (autoBox != null) auto.said = autoBox.getText().toString().trim();
+        if (auto.said.isEmpty()) auto.said = "ఇవాళ్టి వీడియో";
+        if (!mediaAllowed()) { askMedia("auto"); return; }
+        pickEditor(e -> {
+            AutoVideo.Opts o = AutoVideo.Opts.unpack(auto.pack().toString());
+            o.mode = "handoff";
+            o.editor = e.pkg;
+            if (AutoVideoService.start(this, o)) toast("📤 ఎంచుకుంటున్నాను: అయ్యాక నోటిఫికేషన్ నొక్కితే " + e.label + " తెరుచుకుంటుంది");
+            else message("ఇప్పటికే ఒక పని జరుగుతోంది: అది అయ్యాక మళ్ళీ అడగండి.");
+        });
+    }
+
+    /** 📦 B from the 🪄 screen (with Jarvis's own video too when that chip is on). */
+    private void autoKit() {
+        if (autoBox != null) auto.said = autoBox.getText().toString().trim();
+        if (auto.said.isEmpty()) auto.said = "ఇవాళ్టి వీడియో";
+        if (!mediaAllowed()) { askMedia("auto"); return; }
+        AutoVideo.Opts o = AutoVideo.Opts.unpack(auto.pack().toString());
+        o.mode = "kit";
+        if (AutoVideoService.start(this, o)) toast("📦 కిట్ బ్యాక్‌గ్రౌండ్‌లో తయారవుతోంది: అయ్యాక నోటిఫికేషన్ వస్తుంది");
+        else message("ఇప్పటికే ఒక పని జరుగుతోంది: అది అయ్యాక మళ్ళీ అడగండి.");
+    }
+
+    /** 📤 A from the editor: this project's photos / clips, in order, into the editor he picks (now). */
+    private void handoffNow() {
+        if (proj == null) return;
+        List<Uri> us = new ArrayList<>();
+        List<String> ms = new ArrayList<>();
+        for (MovieSense.Item it : proj.items) {
+            List<String> srcs = new ArrayList<>();
+            if (it.kind == MovieSense.PHOTO || it.kind == MovieSense.CLIP) srcs.add(it.uri);
+            else if (it.kind == MovieSense.STOP) srcs.addAll(it.parts);
+            else if (it.kind == MovieSense.GRID) for (String t : it.parts) { String[] tl = MovieSense.tile(t); if (tl != null) srcs.add(tl[1]); }
+            for (String src : srcs) {
+                Uri u = Uri.parse(src);
+                String m = null;
+                try { m = getContentResolver().getType(u); } catch (Exception ignored) {}
+                us.add(u);
+                ms.add(m != null ? m : it.kind == MovieSense.CLIP ? "video/mp4" : "image/jpeg");
+            }
+        }
+        if (us.isEmpty()) { message("ఇవ్వడానికి ఫోటోలు / వీడియోలు లేవు (కార్డులు మాత్రమే ఉన్నాయి)."); return; }
+        pickEditor(e -> toast(OtherEditors.open(this, e, us, ms)));
+    }
+
+    /** 📦 B from the editor: this project as a kit, in the background. */
+    private void kitNow() {
+        if (proj == null) return;
+        saveProject();
+        AutoVideo.Opts o = new AutoVideo.Opts();
+        o.mode = "kit";
+        o.project = proj.id;
+        if (AutoVideoService.start(this, o)) toast("📦 కిట్ బ్యాక్‌గ్రౌండ్‌లో తయారవుతోంది: అయ్యాక నోటిఫికేషన్ వస్తుంది");
+        else message("ఇప్పటికే ఒక పని జరుగుతోంది: అది అయ్యాక మళ్ళీ అడగండి.");
     }
 
     /** 🗣️ His words → edits (₹0), else his brain (cost first), then "ఇలా మార్చాలా?". */

@@ -1130,8 +1130,11 @@ final class Tools {
                         + "auto (🪄 his one sentence → Jarvis picks the photos / clips of those days / that trip / that introduced person by itself, cuts on the beat, "
                         + "Telugu title, his own templates, made in the background with a note when done; pass his words as 'text', e.g. 'నిన్నటి శ్రీశైలం ట్రిప్ వీడియో', "
                         + "'ఈ నెల రీక్యాప్', 'ఇవాళ్టి స్టేటస్ వీడియో', 'అమ్మ వీడియో'; recaps only when he asks) | pack (the same + 30 photos edited alike + album PDF + collage) | "
-                        + "auto_screen (just open the 🪄 screen). Never sends or shares by itself.",
-                schema(new String[][]{{"action", "string", "open | new | today | highlights | auto | pack | auto_screen"}, {"text", "string", "auto / pack: his words for the video"}}, "action")));
+                        + "handoff (📤 Jarvis picks the best photos / clips the same way, then a note opens ANOTHER editor app on his phone with them — CapCut, VN, "
+                        + "InShot, KineMaster…; put the app name he said in 'text' too, e.g. 'నిన్నటి ట్రిప్ క్లిప్స్ VN లో తెరువు') | kit (📦 an edit kit folder for any editor: "
+                        + "clips cut to their best moments, photos, map / numbers cards, Telugu stickers, music, README) | auto_screen (just open the 🪄 screen). "
+                        + "Never sends or shares by itself.",
+                schema(new String[][]{{"action", "string", "open | new | today | highlights | auto | pack | handoff | kit | auto_screen"}, {"text", "string", "auto / pack / handoff / kit: his words"}}, "action")));
         DEFS.add(new Def("dress_advisor",
                 "👔 Jarvis డ్రెస్ సలహా (phone only): his wardrobe in Jarvis (one photo per shirt / T-shirt / pant / jeans / shoes / belt / watch; colour and "
                         + "pattern read on the phone), what to wear today (occasion + weather; not worn this week; not waiting to be washed), which shirt with which "
@@ -8572,14 +8575,27 @@ final class Tools {
         if (!Workshop.here(act())) return err("phone_only", "The video editor is on his phone only. Say so in one line.");
         if (!unlocked()) return err("locked", "The phone is locked and Anil did not unlock it.");
         String x = a.optString("action", "open").trim().toLowerCase(Locale.ROOT);
-        if (x.equals("auto") || x.equals("pack")) { // 🪄 one sentence → a video in the background
+        if (x.equals("auto") || x.equals("pack") || x.equals("handoff") || x.equals("kit")) { // 🪄 one sentence → a video / 📤 picks / 📦 kit, in the background
             String said = a.optString("text", "").trim();
+            OtherEditors.Editor ed = null;
+            if (x.equals("handoff") || x.equals("kit")) {
+                ed = OtherEditors.find(act(), said);
+                String named = OtherEditors.named(said);
+                if (ed == null && named != null) return err("not_installed", named + " is not on his phone. Say so in one Telugu line; Jarvis never installs apps. Offer the editors he has or the 📦 kit.");
+                said = OtherEditors.strip(said);
+            }
             if (said.isEmpty()) { MovieActivity.open(act(), "auto"); return ok().put("opened", "auto video screen").put("next", "Ask him in one short Telugu line which day / trip / person.").toString(); }
             if (!AutoVideo.mediaOk(act())) { MovieActivity.open(act(), "auto:" + said); return ok().put("opened", "auto video screen (gallery permission needed)").put("next", "One short Telugu line: allow the gallery there, then tap 🪄.").toString(); }
             AutoVideo.Opts o = new AutoVideo.Opts();
             o.said = said;
             o.pack = x.equals("pack");
+            if (x.equals("handoff")) o.mode = "handoff";
+            if (x.equals("kit")) o.mode = "kit";
+            if (ed != null) o.editor = ed.pkg;
             if (!AutoVideoService.start(act(), o)) return err("busy", "A video is already being made. Say so in one line: when it is done a note comes.");
+            if (!o.mode.isEmpty()) return ok().put("started", o.mode.equals("kit") ? "making the edit kit in the background" : "picking the shots in the background")
+                    .put("editor", ed == null ? "he picks when he taps the note" : ed.label).put("drive_buttons", OtherEditors.driveOn(act()))
+                    .put("next", "One short Telugu line: working in the background; a note comes, and his tap opens " + (ed == null ? "the editor he picks" : ed.label) + " with the files. Don't promise anything else.").toString();
             AutoSense.Ask q = AutoSense.parse(said, System.currentTimeMillis());
             return ok().put("started", "making the video in the background").put("days", q.dayText).put("length", q.lengthText).put("pack", o.pack)
                     .put("next", "One short Telugu line: making it in the background; a note with ▶️ / 📤 / ✏️ comes when done. Don't promise anything else.").toString();
