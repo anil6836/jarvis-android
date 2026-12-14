@@ -18,6 +18,9 @@ final class MovieSense {
     private MovieSense() {}
 
     static final int PHOTO = 0, CLIP = 1;
+    /** 🪄 ఆటో వీడియో (14 Dec): 🗺️ the trip's route card, 📊 the trip's numbers card, 🔲 2–4 shots together, 📸 a burst as stop-motion. */
+    static final int MAP = 2, STATS = 3, GRID = 4, STOP = 5;
+    static final long CARD_MS = 3500, STOP_FRAME_MS = 125;
     static final int M_AUTO = 0, M_IN = 1, M_OUT = 2, M_LEFT = 3, M_RIGHT = 4, M_NONE = 5;
     static final String[] MOTIONS = {"🤖 ఆటో", "🔍 దగ్గరికి", "🔭 దూరంగా", "⬅️ ఎడమకి", "➡️ కుడికి", "✋ కదలకుండా"};
     static final int MAX_ITEMS = 60;
@@ -34,6 +37,21 @@ final class MovieSense {
         boolean steady;
         long takenAt;
         boolean wide = true;
+        // 🪄 (14 Dec)
+        /** GRID: "kind|uri|inMs|outMs" per tile (2–4); STOP: the burst's photo uris. */
+        final List<String> parts = new ArrayList<>();
+        /** ⏩ the speed ramp: {srcStartMs, srcEndMs, speed}; empty = as it is. */
+        final List<float[]> ramp = new ArrayList<>();
+        /** 🎞️ photos: 3D motion (the phone's depth model). */
+        boolean depth;
+        /** 🌀 cinemagraph: the part of the clip that keeps moving {l, t, r, b} 0..1 of the picture; null = none. */
+        float[] cine;
+        /** ✍️ subtitles "startMs|endMs|text" (ms from the item's start). */
+        final List<String> subs = new ArrayList<>();
+        /** MAP / STATS: their data (JSON). */
+        String info = "";
+        /** 📱 photos in a reel: where the face / person is (0..1 across); NaN = the middle. */
+        float focusX = Float.NaN;
     }
 
     static final class Project {
@@ -43,6 +61,15 @@ final class MovieSense {
         int look, quality = 1080;
         long created;
         final List<Item> items = new ArrayList<>();
+        // 🪄 (14 Dec)
+        String template = "";   // vlog | bike | festive | memory
+        boolean cuts;           // straight cuts (beat videos): no overlaps
+        long[] beats = new long[0];
+        boolean kinetic, match, privacy, follow = true, letterbox;
+        String gen = "";        // 🎵 no song: Jarvis's own music in this mood
+        String narr = "", narrText = "";  // 🎙️ the narration's sound file and its words
+        String trip = "";       // the trip (JSON: line, times, speeds, start / end) for 🏍️ the dash overlay
+        boolean dash;
     }
 
     // ================================================================ themes (our own)
@@ -91,13 +118,20 @@ final class MovieSense {
     // ================================================================ the timeline
 
     static long itemMs(Item it, Theme th) {
-        if (it.kind == CLIP) return Math.max(300, it.outMs - it.inMs);
+        if (it.kind == CLIP) return Math.max(300, it.ramp.isEmpty() ? it.outMs - it.inMs : AutoSense.rampMs(it.ramp));
+        if (it.kind == MAP || it.kind == STATS) return it.photoSec > 0 ? Math.round(it.photoSec * 1000) : CARD_MS;
+        if (it.kind == STOP) return Math.max(1500, it.parts.size() * STOP_FRAME_MS * 2);
+        if (it.kind == GRID) {
+            long m = Math.round((it.photoSec > 0 ? it.photoSec : th.photoSec + 0.6f) * 1000);
+            for (String s : it.parts) { String[] f = s.split("\\|", 4); if (f.length == 4 && "1".equals(f[0])) try { m = Math.max(m, Long.parseLong(f[3]) - Long.parseLong(f[2])); } catch (Exception ignored) {} }
+            return Math.min(15_000, m);
+        }
         return Math.round((it.photoSec > 0 ? it.photoSec : th.photoSec) * 1000);
     }
 
     /** The overlap between item i and i+1 (the transition), never more than a third of either. */
     static long overlap(Project p, Theme th, int i) {
-        if (th.transition == T_CUT || i + 1 >= p.items.size()) return 0;
+        if (th.transition == T_CUT || p.cuts || i + 1 >= p.items.size()) return 0;
         long a = itemMs(p.items.get(i), th), b = itemMs(p.items.get(i + 1), th);
         return Math.min(th.transMs, Math.min(a, b) / 3);
     }
@@ -512,10 +546,14 @@ final class MovieSense {
             JSONArray a = new JSONArray();
             for (Item it : p.items) a.put(new JSONObject().put("k", it.kind).put("u", it.uri).put("in", it.inMs).put("out", it.outMs).put("dur", it.durMs)
                     .put("ps", (double) it.photoSec).put("cap", it.caption).put("m", it.motion).put("hz", (double) it.horizon).put("st", it.steady)
-                    .put("at", it.takenAt).put("w", it.wide));
+                    .put("at", it.takenAt).put("w", it.wide).put("parts", new JSONArray(it.parts)).put("ramp", floats(it.ramp)).put("d3", it.depth)
+                    .put("cine", it.cine == null ? null : new JSONArray(new double[]{it.cine[0], it.cine[1], it.cine[2], it.cine[3]}))
+                    .put("subs", new JSONArray(it.subs)).put("info", it.info).put("fx", Float.isNaN(it.focusX) ? -1 : it.focusX));
             o.put("id", p.id).put("title", p.title).put("end", p.end).put("theme", p.theme).put("aspect", p.aspect).put("music", p.music).put("musicName", p.musicName)
                     .put("mv", (double) p.musicVol).put("cv", (double) p.clipVol).put("cs", p.clipSound).put("wind", p.wind).put("al", p.autoLight).put("look", p.look)
-                    .put("q", p.quality).put("created", p.created).put("items", a);
+                    .put("q", p.quality).put("created", p.created).put("items", a)
+                    .put("tpl", p.template).put("cuts", p.cuts).put("beats", longs(p.beats)).put("kin", p.kinetic).put("match", p.match).put("priv", p.privacy)
+                    .put("follow", p.follow).put("lbox", p.letterbox).put("gen", p.gen).put("narr", p.narr).put("narrText", p.narrText).put("trip", p.trip).put("dash", p.dash);
         } catch (Exception ignored) {}
         return o;
     }
@@ -538,6 +576,20 @@ final class MovieSense {
         p.look = o.optInt("look");
         p.quality = o.optInt("q", 1080);
         p.created = o.optLong("created");
+        p.template = o.optString("tpl");
+        p.cuts = o.optBoolean("cuts");
+        JSONArray bt = o.optJSONArray("beats");
+        if (bt != null) { p.beats = new long[bt.length()]; for (int i = 0; i < bt.length(); i++) p.beats[i] = bt.optLong(i); }
+        p.kinetic = o.optBoolean("kin");
+        p.match = o.optBoolean("match");
+        p.privacy = o.optBoolean("priv");
+        p.follow = o.optBoolean("follow", true);
+        p.letterbox = o.optBoolean("lbox");
+        p.gen = o.optString("gen");
+        p.narr = o.optString("narr");
+        p.narrText = o.optString("narrText");
+        p.trip = o.optString("trip");
+        p.dash = o.optBoolean("dash");
         JSONArray a = o.optJSONArray("items");
         if (a != null) for (int i = 0; i < a.length() && p.items.size() < MAX_ITEMS; i++) {
             JSONObject x = a.optJSONObject(i);
@@ -555,10 +607,42 @@ final class MovieSense {
             it.steady = x.optBoolean("st");
             it.takenAt = x.optLong("at");
             it.wide = x.optBoolean("w", true);
+            JSONArray pa = x.optJSONArray("parts");
+            if (pa != null) for (int k = 0; k < pa.length(); k++) it.parts.add(pa.optString(k));
+            JSONArray ra = x.optJSONArray("ramp");
+            if (ra != null) for (int k = 0; k + 2 < ra.length(); k += 3) it.ramp.add(new float[]{(float) ra.optDouble(k), (float) ra.optDouble(k + 1), (float) ra.optDouble(k + 2)});
+            it.depth = x.optBoolean("d3");
+            JSONArray ca = x.optJSONArray("cine");
+            if (ca != null && ca.length() == 4) it.cine = new float[]{(float) ca.optDouble(0), (float) ca.optDouble(1), (float) ca.optDouble(2), (float) ca.optDouble(3)};
+            JSONArray sa = x.optJSONArray("subs");
+            if (sa != null) for (int k = 0; k < sa.length(); k++) it.subs.add(sa.optString(k));
+            it.info = x.optString("info");
+            double fx = x.optDouble("fx", -1);
+            it.focusX = fx < 0 ? Float.NaN : (float) fx;
             p.items.add(it);
         }
         return p;
     }
+
+    private static JSONArray floats(List<float[]> segs) {
+        JSONArray a = new JSONArray();
+        try { for (float[] s : segs) for (float v : s) a.put((double) v); } catch (Exception ignored) {}
+        return a;
+    }
+
+    private static JSONArray longs(long[] v) {
+        JSONArray a = new JSONArray();
+        if (v != null) for (long x : v) a.put(x);
+        return a;
+    }
+
+    /** A grid tile "kind|uri|inMs|outMs" → {kind, uri, in, out} (null when broken). */
+    static String[] tile(String s) {
+        String[] f = s == null ? new String[0] : s.split("\\|", 4);
+        return f.length == 4 ? f : null;
+    }
+
+    static String tileOf(Item it) { return it.kind + "|" + it.uri + "|" + it.inMs + "|" + it.outMs; }
 
     /** "4:05" / "0:45". */
     static String clock(long ms) {

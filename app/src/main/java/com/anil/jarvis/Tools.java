@@ -1126,8 +1126,12 @@ final class Tools {
                         + "themes (సాదా / పండుగ / ప్రయాణం / జ్ఞాపకాలు / ఉత్సాహం), Telugu title / captions / end card, the clips' sound and / or his song, trim, auto light, "
                         + "colour looks, steadying, level horizon, wind-noise filter, shaky parts cut, 720p / 1080p to Movies/Jarvis, saved projects. Use for "
                         + "'వీడియో ఎడిట్ చేయాలి', 'ఫోటోలతో వీడియో చేయి', 'ఇవాళ తీసిన షాట్లు కలుపు', 'ఇవాళ్టి హైలైట్స్ వీడియో', 'నా వీడియో ప్రాజెక్టులు'. "
-                        + "action: open (default) | new (pick photos / videos) | today (today's Jarvis camera videos joined) | highlights (a day's best, picked for him).",
-                schema(new String[][]{{"action", "string", "open | new | today | highlights"}}, "action")));
+                        + "action: open (default) | new (pick photos / videos) | today (today's Jarvis camera videos joined) | highlights (a day's best, picked for him) | "
+                        + "auto (🪄 his one sentence → Jarvis picks the photos / clips of those days / that trip / that introduced person by itself, cuts on the beat, "
+                        + "Telugu title, his own templates, made in the background with a note when done; pass his words as 'text', e.g. 'నిన్నటి శ్రీశైలం ట్రిప్ వీడియో', "
+                        + "'ఈ నెల రీక్యాప్', 'ఇవాళ్టి స్టేటస్ వీడియో', 'అమ్మ వీడియో'; recaps only when he asks) | pack (the same + 30 photos edited alike + album PDF + collage) | "
+                        + "auto_screen (just open the 🪄 screen). Never sends or shares by itself.",
+                schema(new String[][]{{"action", "string", "open | new | today | highlights | auto | pack | auto_screen"}, {"text", "string", "auto / pack: his words for the video"}}, "action")));
         DEFS.add(new Def("dress_advisor",
                 "👔 Jarvis డ్రెస్ సలహా (phone only): his wardrobe in Jarvis (one photo per shirt / T-shirt / pant / jeans / shoes / belt / watch; colour and "
                         + "pattern read on the phone), what to wear today (occasion + weather; not worn this week; not waiting to be washed), which shirt with which "
@@ -8568,7 +8572,19 @@ final class Tools {
         if (!Workshop.here(act())) return err("phone_only", "The video editor is on his phone only. Say so in one line.");
         if (!unlocked()) return err("locked", "The phone is locked and Anil did not unlock it.");
         String x = a.optString("action", "open").trim().toLowerCase(Locale.ROOT);
-        String start = x.startsWith("new") ? "new" : x.startsWith("today") ? "today" : x.startsWith("high") ? "highlights" : null;
+        if (x.equals("auto") || x.equals("pack")) { // 🪄 one sentence → a video in the background
+            String said = a.optString("text", "").trim();
+            if (said.isEmpty()) { MovieActivity.open(act(), "auto"); return ok().put("opened", "auto video screen").put("next", "Ask him in one short Telugu line which day / trip / person.").toString(); }
+            if (!AutoVideo.mediaOk(act())) { MovieActivity.open(act(), "auto:" + said); return ok().put("opened", "auto video screen (gallery permission needed)").put("next", "One short Telugu line: allow the gallery there, then tap 🪄.").toString(); }
+            AutoVideo.Opts o = new AutoVideo.Opts();
+            o.said = said;
+            o.pack = x.equals("pack");
+            if (!AutoVideoService.start(act(), o)) return err("busy", "A video is already being made. Say so in one line: when it is done a note comes.");
+            AutoSense.Ask q = AutoSense.parse(said, System.currentTimeMillis());
+            return ok().put("started", "making the video in the background").put("days", q.dayText).put("length", q.lengthText).put("pack", o.pack)
+                    .put("next", "One short Telugu line: making it in the background; a note with ▶️ / 📤 / ✏️ comes when done. Don't promise anything else.").toString();
+        }
+        String start = x.startsWith("new") ? "new" : x.startsWith("today") ? "today" : x.startsWith("high") ? "highlights" : x.startsWith("auto") ? "auto" : null;
         MovieActivity.open(act(), start);
         return ok().put("opened", "video editor" + (start == null ? "" : ": " + start)).put("next", "One short Telugu line only.").toString();
     }

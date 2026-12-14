@@ -108,6 +108,7 @@ public class Proactive extends BroadcastReceiver {
         try { Expiry.tick(c, p, hush); } catch (Throwable ignored) {}
         try { LeaveJobs.tick(c, p, hush); } catch (Throwable ignored) {}    // 🗓️ B5: a leave day's jobs in the morning, "అయ్యాయా?" in the evening
         try { Lent.tick(c, p, hush); } catch (Throwable ignored) {}         // a thing lent a month ago, once
+        try { AutoAsk.tick(c, hush || MainActivity.busyTalking()); } catch (Throwable ignored) {} // 🪄 after a trip / a festival's evening: "వీడియో చేయాలా?" once
         try { DutyMode.tick(c); } catch (Throwable ignored) {}              // duty mode by itself when a duty starts (his choice)
         try { HealthWeek.tick(c); } catch (Throwable ignored) {}            // W49: Sunday evening's health graph
         try { Wellness.monthlyBodyTick(c); } catch (Throwable ignored) {}   // W45: the month's weight / body fat, once early in the month

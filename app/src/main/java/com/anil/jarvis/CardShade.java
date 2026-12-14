@@ -25,6 +25,7 @@ public class CardShade extends BroadcastReceiver {
         final Context app = c.getApplicationContext();
         if (OP_LATER_ALL.equals(op) || OP_LATER_LIST.equals(op)) { new Handler(Looper.getMainLooper()).post(() -> LaterBox.action(app, op)); return; }
         if (OP_KEPT_NOW.equals(op) || OP_CINEMA_OFF.equals(op)) { new Handler(Looper.getMainLooper()).post(() -> Cinema.action(app, op)); return; }
+        if (AutoAsk.OP_MAKE.equals(op) || AutoAsk.OP_NO.equals(op) || AutoAsk.OP_OFF.equals(op)) { final String said = i.getStringExtra("said"); new Handler(Looper.getMainLooper()).post(() -> AutoAsk.action(app, op, said)); return; }
         new Handler(Looper.getMainLooper()).post(() -> TopCard.shade(app, op, ver, idx));
     }
 }

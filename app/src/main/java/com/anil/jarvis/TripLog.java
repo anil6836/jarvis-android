@@ -26,6 +26,7 @@ final class TripLog {
 
     // the trip being recorded (the drive service's thread: the main one)
     private static final List<double[]> pts = new ArrayList<>();
+    private static final List<long[]> ptAt = new ArrayList<>(); // {seconds after the start, km/h} per point (🏍️ the video's dash)
     private static final JSONArray stops = new JSONArray();
     private static long startAt, stillSince;
     private static double maxKmh;
@@ -45,8 +46,9 @@ final class TripLog {
         if (kmh > maxKmh && kmh < 250) maxKmh = kmh;
         double[] last = pts.isEmpty() ? null : pts.get(pts.size() - 1);
         if (last == null || MapMath.meters(last[0], last[1], l.getLatitude(), l.getLongitude()) >= 250) {
-            if (pts.size() < 1500) pts.add(new double[]{l.getLatitude(), l.getLongitude()});
-            else pts.set(pts.size() - 1, new double[]{l.getLatitude(), l.getLongitude()}); // (a very long trip: the end still follows him)
+            long[] at = {Math.max(0, (now - startAt) / 1000), Math.round(Math.max(0, Math.min(250, kmh)))};
+            if (pts.size() < 1500) { pts.add(new double[]{l.getLatitude(), l.getLongitude()}); ptAt.add(at); }
+            else { pts.set(pts.size() - 1, new double[]{l.getLatitude(), l.getLongitude()}); ptAt.set(ptAt.size() - 1, at); } // (a very long trip: the end still follows him)
         }
         // a stop of 5 minutes or more (tea, fuel, food)
         if (kmh < 3) {
@@ -70,11 +72,13 @@ final class TripLog {
     /** The drive alerts ended: the trip is saved (2 km or more) — the places' names looked up off the main thread. */
     static void end(Context c, double meters, boolean bike) {
         final List<double[]> line = new ArrayList<>(pts);
+        final List<long[]> lineAt = new ArrayList<>(ptAt);
         final JSONArray st = stops;
         final long a = startAt, b = System.currentTimeMillis();
         final double top = maxKmh;
         final String to = dest;
         pts.clear();
+        ptAt.clear();
         startAt = 0;
         stillSince = 0;
         stillAt = null;
@@ -91,6 +95,11 @@ final class TripLog {
                         .put("minutes", Math.round((b - a) / 60_000.0)).put("max_kmh", Math.round(top)).put("by", bike ? "bike" : "car")
                         .put("line", MapMath.encode(line)).put("stops", stopsCopy);
                 if (!to.isEmpty()) t.put("dest", to);
+                if (lineAt.size() == line.size()) { // (when each point was passed, and how fast: for the video's dash)
+                    JSONArray ts = new JSONArray(), kv = new JSONArray();
+                    for (long[] x : lineAt) { ts.put(x[0]); kv.put(x[1]); }
+                    t.put("ts", ts).put("kmh", kv);
+                }
                 String from = town(app, line.get(0)), till = town(app, line.get(line.size() - 1));
                 if (!from.isEmpty()) t.put("from", from);
                 if (!till.isEmpty()) t.put("to", till);

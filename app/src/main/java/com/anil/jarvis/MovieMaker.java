@@ -61,14 +61,23 @@ final class MovieMaker {
         if (total > MovieSense.MAX_MS) throw new IllegalStateException("వీడియో 5 నిమిషాల లోపు ఉండాలి (ఇప్పుడు " + MovieSense.clock(total) + "): కొన్ని తీసేయండి / చిన్నవి చేయండి");
         long[] starts = MovieSense.starts(p, th);
         VideoIn.Stop stop = pr::stop;
+        boolean reel = "9:16".equals(p.aspect);
 
-        // 0) ✋ steadying: the chosen clips' small moves
-        Map<Integer, Object[]> steady = new HashMap<>();
+        // 0) ✋ steadying: the chosen clips' small moves; 📱 in a reel, where the person is in each wide clip
+        Map<Integer, Object[]> steady = new HashMap<>(), follow = new HashMap<>();
         for (int i = 0; i < p.items.size(); i++) {
             MovieSense.Item it = p.items.get(i);
-            if (it.kind != MovieSense.CLIP || !it.steady || preview) continue;
+            if (it.kind != MovieSense.CLIP || preview) continue;
+            long inUs = it.inMs * 1000, outUs = (it.ramp.isEmpty() ? it.outMs : (long) it.ramp.get(it.ramp.size() - 1)[1]) * 1000;
+            if (reel && p.follow && it.wide && it.cine == null) {
+                pr.at("📱 క్లిప్ " + (i + 1) + " లో మనిషిని వెతుకుతున్నాను…");
+                try { Object[] f = MovieLook.followPath(c, Uri.parse(it.uri), inUs, outUs, stop); if (f != null) follow.put(i, f); } catch (Exception ignored) {}
+                if (pr.stop()) throw new InterruptedException();
+                if (follow.containsKey(i)) continue;
+            }
+            if (!it.steady) continue;
             pr.at("✋ క్లిప్ " + (i + 1) + " కుదుపు చూస్తున్నాను…");
-            try { steady.put(i, ClipReader.moves(c, Uri.parse(it.uri), it.inMs * 1000, it.outMs * 1000, stop)); } catch (Exception ignored) {}
+            try { steady.put(i, ClipReader.moves(c, Uri.parse(it.uri), inUs, outUs, stop)); } catch (Exception ignored) {}
             if (pr.stop()) throw new InterruptedException();
         }
 
@@ -80,37 +89,83 @@ final class MovieMaker {
             short[] mix = new short[frames * 2];
             boolean any = false;
             List<long[]> talk = new ArrayList<>();
-            if (p.clipSound) for (int i = 0; i < p.items.size(); i++) {
-                MovieSense.Item it = p.items.get(i);
-                if (it.kind != MovieSense.CLIP) continue;
+            // 🎙️ his narration first (the music goes low under it)
+            if (p.narr != null && !p.narr.isEmpty() && new File(p.narr).isFile()) {
                 short[] s = null;
-                try { s = AudioPcm.decode(c, Uri.parse(it.uri), it.inMs * 1000, it.outMs * 1000, stop); } catch (Exception ignored) {}
-                if (pr.stop()) throw new InterruptedException();
-                if (s == null || s.length == 0) continue;
-                if (p.wind) MovieSense.windFilter(s);
-                int at = (int) (starts[i] * MovieSense.RATE / 1000);
-                int fade = MovieSense.RATE * 15 / 100;
-                MovieSense.mixInto(mix, at, s, p.clipVol, fade, fade);
-                talk.add(new long[]{starts[i], starts[i] + MovieSense.itemMs(it, th)});
-                any = true;
-            }
-            if (p.music != null && !p.music.isEmpty()) {
-                short[] s = null;
-                try { s = AudioPcm.decode(c, Uri.parse(p.music), 0, total * 1000L, stop); } catch (Exception ignored) {}
-                if (pr.stop()) throw new InterruptedException();
+                try { int[] rate = new int[1]; s = MovieSense.toStereo44(WatchVoice.readWav(new File(p.narr), rate), rate[0], 1); } catch (Exception ignored) {}
+                if (s != null && s.length / 2 > (total - 600) * MovieSense.RATE / 1000) s = java.util.Arrays.copyOf(s, (int) Math.max(0, (total - 600) * MovieSense.RATE / 1000) * 2);
                 if (s != null && s.length > 0) {
-                    float[] duck = MovieSense.duck(total, talk, 0.3f, 400);
-                    int n = Math.min(s.length / 2, frames);
-                    for (int f = 0; f < n; f++) {
-                        float g = duck[Math.min(duck.length - 1, (int) ((long) f * 100 / MovieSense.RATE))];
-                        s[f * 2] = MovieSense.clip(s[f * 2] * g);
-                        s[f * 2 + 1] = MovieSense.clip(s[f * 2 + 1] * g);
-                    }
-                    MovieSense.mixInto(mix, 0, java.util.Arrays.copyOf(s, n * 2), p.musicVol, MovieSense.RATE, Math.min(n, MovieSense.RATE * 2));
+                    MovieSense.mixInto(mix, MovieSense.RATE * 6 / 10, s, 1.0f, MovieSense.RATE / 50, MovieSense.RATE / 10);
+                    talk.add(new long[]{600, 600 + (long) s.length / 2 * 1000 / MovieSense.RATE});
                     any = true;
                 }
             }
+            if (p.clipSound) for (int i = 0; i < p.items.size(); i++) {
+                MovieSense.Item it = p.items.get(i);
+                if (it.kind != MovieSense.CLIP || it.cine != null) continue;
+                // (a ramped clip keeps its own sound only where it plays at its own speed)
+                List<long[]> parts = new ArrayList<>();
+                if (it.ramp.isEmpty()) parts.add(new long[]{it.inMs, it.outMs, 0});
+                else {
+                    double vt = 0;
+                    for (float[] sg : it.ramp) {
+                        if (sg[2] == 1f) parts.add(new long[]{(long) sg[0], (long) sg[1], Math.round(vt)});
+                        vt += (sg[1] - sg[0]) / sg[2];
+                    }
+                }
+                for (long[] pt : parts) {
+                    short[] s = null;
+                    try { s = AudioPcm.decode(c, Uri.parse(it.uri), pt[0] * 1000, pt[1] * 1000, stop); } catch (Exception ignored) {}
+                    if (pr.stop()) throw new InterruptedException();
+                    if (s == null || s.length == 0) continue;
+                    if (p.wind) MovieSense.windFilter(s);
+                    long at0 = starts[i] + pt[2];
+                    int fade = MovieSense.RATE * 15 / 100;
+                    MovieSense.mixInto(mix, (int) (at0 * MovieSense.RATE / 1000), s, p.clipVol, fade, fade);
+                    talk.add(new long[]{at0, at0 + (pt[1] - pt[0])});
+                    any = true;
+                }
+            }
+            short[] song = null;
+            if (p.music != null && !p.music.isEmpty()) {
+                try { song = AudioPcm.decode(c, Uri.parse(p.music), 0, total * 1000L, stop); } catch (Exception ignored) {}
+                if (pr.stop()) throw new InterruptedException();
+            } else if (p.gen != null && !p.gen.isEmpty()) {
+                pr.at("🎵 మ్యూజిక్ తయారు చేస్తున్నాను…");
+                song = AutoSense.music(p.gen, total, p.created);
+            }
+            if (song != null && song.length > 0) {
+                float[] duck = MovieSense.duck(total, talk, 0.3f, 400);
+                int n = Math.min(song.length / 2, frames);
+                for (int f = 0; f < n; f++) {
+                    float g = duck[Math.min(duck.length - 1, (int) ((long) f * 100 / MovieSense.RATE))];
+                    song[f * 2] = MovieSense.clip(song[f * 2] * g);
+                    song[f * 2 + 1] = MovieSense.clip(song[f * 2 + 1] * g);
+                }
+                MovieSense.mixInto(mix, 0, java.util.Arrays.copyOf(song, n * 2), p.musicVol, MovieSense.RATE, Math.min(n, MovieSense.RATE * 2));
+                any = true;
+            }
             if (any) aac = AudioPcm.encode(mix, stop);
+        }
+
+        // the trip, for 🏍️ the dash overlay
+        List<double[]> route = null;
+        long[] tripTs = null;
+        float[] tripKmh = null;
+        long tripA = 0, tripB = 0;
+        if (p.dash && p.trip != null && !p.trip.isEmpty()) {
+            try {
+                org.json.JSONObject t = new org.json.JSONObject(p.trip);
+                route = MapMath.decode(t.optString("line"));
+                tripA = t.optLong("start");
+                tripB = t.optLong("end");
+                org.json.JSONArray ts = t.optJSONArray("ts"), kv = t.optJSONArray("kmh");
+                if (ts != null && kv != null && ts.length() == kv.length() && ts.length() >= 2) {
+                    tripTs = new long[ts.length()];
+                    tripKmh = new float[ts.length()];
+                    for (int k = 0; k < ts.length(); k++) { tripTs[k] = tripA + ts.optLong(k) * 1000L; tripKmh[k] = (float) kv.optDouble(k); }
+                }
+            } catch (Exception ignored) { route = null; }
         }
 
         // 2) 🎞️ the pictures
@@ -136,8 +191,18 @@ final class MovieMaker {
         }
         VideoOut out = null;
         Map<Integer, ClipReader> readers = new HashMap<>();
-        Map<Integer, Bitmap> photos = new HashMap<>();
+        Map<Integer, Bitmap> photos = new HashMap<>(), cineBase = new HashMap<>(), cineMask = new HashMap<>();
         Map<Integer, ColorMatrixColorFilter> filters = new HashMap<>();
+        Map<Integer, float[]> depths = new HashMap<>();
+        Map<Integer, List<float[]>> blur = new HashMap<>();
+        Map<Integer, Integer> blurAt = new HashMap<>();
+        Map<Integer, List<Bitmap>> stops = new HashMap<>();
+        Map<Integer, Object[]> grids = new HashMap<>();
+        Map<Integer, long[]> kin = new HashMap<>();
+        float[][] refCol = {null};
+        DepthMap dm = null;
+        int[] dmSize = {0, 0};
+        MovieLook.Faces faces = null;
         boolean ok = false;
         try {
             out = new VideoOut(fd, W, H, FPS, 0, aac == null ? null : aac.format);
@@ -145,57 +210,155 @@ final class MovieMaker {
             Canvas cv = new Canvas(frame);
             Paint pic = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
             Typeface tf = Stickers.font(c);
+            if (p.privacy) faces = new MovieLook.Faces(c);
             int n = (int) (total * FPS / 1000);
             for (int k = 0; k < n; k++) {
                 if (pr.stop()) throw new InterruptedException();
                 long t = k * 1000L / FPS;
                 List<float[]> act = MovieSense.at(p, th, t);
                 cv.drawColor(Color.BLACK);
+                MovieSense.Item mainClip = null;
+                long mainSrc = 0;
                 for (float[] a : act) {
                     int i = (int) a[0];
                     if (i < 0) { endCard(cv, W, H, p.end, th, tf, a[2]); continue; }
                     MovieSense.Item it = p.items.get(i);
                     long len = MovieSense.itemMs(it, th), local = (long) a[1];
                     float alpha = a[2], move = a[3];
-                    Bitmap src;
-                    Rect sr;
-                    if (it.kind == MovieSense.PHOTO) {
-                        src = photos.get(i);
-                        if (src == null) { src = photo(c, it, W, H); photos.put(i, src); }
-                        int m = it.motion == MovieSense.M_AUTO ? MovieSense.autoMotion(i) : it.motion;
-                        float[] r = MovieSense.kenBurns(m, local / (float) Math.max(1, len), src.getWidth(), src.getHeight(), W, H);
-                        sr = new Rect(Math.round(r[0]), Math.round(r[1]), Math.round(r[2]), Math.round(r[3]));
-                    } else {
-                        ClipReader rd = readers.get(i);
-                        if (rd == null) {
-                            try { rd = new ClipReader(c, Uri.parse(it.uri), it.inMs * 1000, W, H); }
-                            catch (IOException e) { throw new IllegalStateException("క్లిప్ " + (i + 1) + " చదవలేకపోయాను" + ("hdr".equals(e.getMessage()) ? " (10-bit HDR వీడియో: ఇంకా పని చేయదు)" : "")); }
-                            if (steady.containsKey(i)) rd.steady(steady.get(i));
-                            readers.put(i, rd);
-                        }
-                        src = rd.at((it.inMs + local) * 1000);
-                        sr = null;
-                    }
-                    ColorMatrixColorFilter cf = filters.get(i);
-                    if (cf == null) { cf = filter(p, th, src); filters.put(i, cf); }
-                    pic.setColorFilter(cf);
                     float al = alpha;
                     cv.save();
                     if (move > 0 && th.transition == MovieSense.T_SLIDE) cv.translate(move * W, 0);
                     if (move > 0 && th.transition == MovieSense.T_ZOOM) { float z = 1 + 0.25f * move; cv.scale(z, z, W / 2f, H / 2f); al *= 1 - 0.7f * move; }
-                    if (it.horizon != 0) { float s = MovieSense.coverScale(it.horizon, W, H); cv.rotate(-it.horizon, W / 2f, H / 2f); cv.scale(s, s, W / 2f, H / 2f); }
-                    pic.setAlpha(Math.round(255 * Math.max(0, Math.min(1, al))));
-                    cv.drawBitmap(src, sr, new RectF(0, 0, W, H), pic);
+                    al = Math.max(0, Math.min(1, al));
+                    if (it.kind == MovieSense.MAP || it.kind == MovieSense.STATS) {
+                        int layer = cv.saveLayerAlpha(0, 0, W, H, Math.round(255 * al));
+                        if (it.kind == MovieSense.MAP) MovieDraw.mapCard(cv, W, H, it.info, tf, local / (float) Math.max(1, len), th.accent);
+                        else MovieDraw.statsCard(cv, W, H, it.info, tf, local / (float) Math.max(1, len), th.accent);
+                        cv.restoreToCount(layer);
+                    } else if (it.kind == MovieSense.GRID) {
+                        drawGrid(c, cv, W, H, it, i, local, len, grids, p, faces, al);
+                    } else if (it.kind == MovieSense.STOP) {
+                        List<Bitmap> fr = stops.get(i);
+                        if (fr == null) {
+                            fr = new ArrayList<>();
+                            for (String u : it.parts) { if (fr.size() >= 16) break; try { fr.add(StudioRender.decode(c, Uri.parse(u), Math.min(1_200_000L, (long) W * H))); } catch (Exception ignored) {} }
+                            stops.put(i, fr);
+                        }
+                        if (!fr.isEmpty()) {
+                            Bitmap b = fr.get((int) ((local / MovieSense.STOP_FRAME_MS) % fr.size()));
+                            float[] r = MovieSense.kenBurns(MovieSense.M_NONE, 0, b.getWidth(), b.getHeight(), W, H);
+                            pic.setColorFilter(null);
+                            pic.setAlpha(Math.round(255 * al));
+                            cv.drawBitmap(b, new Rect(Math.round(r[0]), Math.round(r[1]), Math.round(r[2]), Math.round(r[3])), new RectF(0, 0, W, H), pic);
+                        }
+                    } else {
+                        Bitmap src;
+                        Rect sr = null;
+                        float[] verts = null;
+                        if (it.kind == MovieSense.PHOTO) {
+                            src = photos.get(i);
+                            if (src == null) {
+                                src = photo(c, it, W, H);
+                                if (faces != null) { // 🙈 strangers' faces blurred once in this copy
+                                    List<float[]> bx = faces.unknown(src);
+                                    if (!bx.isEmpty()) { if (!src.isMutable()) { Bitmap m = src.copy(Bitmap.Config.ARGB_8888, true); src.recycle(); src = m; } MovieDraw.blurBoxes(new Canvas(src), src, bx); }
+                                }
+                                photos.put(i, src);
+                                if (it.depth && DepthMap.ready(c)) { // 🎞️ the photo's depth, once
+                                    try {
+                                        if (dm == null) { dm = new DepthMap(c); dmSize[0] = dm.width(); dmSize[1] = dm.height(); }
+                                        depths.put(i, Parallax.smooth(dm.runFull(src), dmSize[0], dmSize[1], 2));
+                                    } catch (Throwable ignored) {}
+                                }
+                            }
+                            int m = it.motion == MovieSense.M_AUTO ? MovieSense.autoMotion(i) : it.motion;
+                            float prog = local / (float) Math.max(1, len);
+                            float[] r = MovieSense.kenBurns(depths.containsKey(i) ? MovieSense.M_IN : m, prog, src.getWidth(), src.getHeight(), W, H);
+                            if (reel && !Float.isNaN(it.focusX)) { // 📱 the face kept in the reel
+                                float w = r[2] - r[0], cx = it.focusX * src.getWidth();
+                                float l = Math.max(0, Math.min(src.getWidth() - w, cx - w / 2));
+                                r[2] = l + w; r[0] = l;
+                            }
+                            sr = new Rect(Math.round(r[0]), Math.round(r[1]), Math.round(r[2]), Math.round(r[3]));
+                            float[] d = depths.get(i);
+                            if (d != null) {
+                                float scale = W / (float) Math.max(1, sr.width());
+                                float x0 = -sr.left * scale, y0 = -sr.top * scale;
+                                float amp = 0.035f * W * (2 * prog - 1);
+                                verts = Parallax.verts(d, dmSize[0], dmSize[1], 24, 16, x0, y0, x0 + src.getWidth() * scale, y0 + src.getHeight() * scale,
+                                        amp, 0, Parallax.focus(d, dmSize[0], dmSize[1]), 1.04f);
+                            }
+                        } else {
+                            ClipReader rd = readers.get(i);
+                            if (rd == null) {
+                                try { rd = new ClipReader(c, Uri.parse(it.uri), it.inMs * 1000, W, H); }
+                                catch (IOException e) { throw new IllegalStateException("క్లిప్ " + (i + 1) + " చదవలేకపోయాను" + ("hdr".equals(e.getMessage()) ? " (10-bit HDR వీడియో: ఇంకా పని చేయదు)" : "")); }
+                                if (follow.containsKey(i)) { Object[] f = follow.get(i); rd.follow((long[]) f[0], (float[]) f[1]); }
+                                else if (steady.containsKey(i)) rd.steady(steady.get(i));
+                                readers.put(i, rd);
+                            }
+                            long srcMs = it.ramp.isEmpty() ? it.inMs + local : AutoSense.rampSrc(it.ramp, local);
+                            if (it.cine != null && !cineBase.containsKey(i)) { // 🌀 the still picture, once
+                                cineBase.put(i, rd.at(it.inMs * 1000).copy(Bitmap.Config.ARGB_8888, false));
+                                cineMask.put(i, MovieDraw.softMask(W, H, it.cine));
+                            }
+                            src = rd.at(srcMs * 1000);
+                            mainClip = it;
+                            mainSrc = srcMs;
+                        }
+                        ColorMatrixColorFilter cf = filters.get(i);
+                        if (cf == null) { cf = filter(p, th, src, refCol); filters.put(i, cf); }
+                        pic.setColorFilter(cf);
+                        if (it.horizon != 0) { float s = MovieSense.coverScale(it.horizon, W, H); cv.rotate(-it.horizon, W / 2f, H / 2f); cv.scale(s, s, W / 2f, H / 2f); }
+                        pic.setAlpha(Math.round(255 * al));
+                        if (verts != null) cv.drawBitmapMesh(src, 24, 16, verts, 0, null, 0, pic);
+                        else if (it.cine != null && cineBase.containsKey(i)) {
+                            cv.drawBitmap(cineBase.get(i), null, new RectF(0, 0, W, H), pic);
+                            int layer = cv.saveLayer(0, 0, W, H, null);
+                            cv.drawBitmap(src, null, new RectF(0, 0, W, H), pic);
+                            Paint mk = new Paint();
+                            mk.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN));
+                            cv.drawBitmap(cineMask.get(i), 0, 0, mk);
+                            cv.restoreToCount(layer);
+                        } else cv.drawBitmap(src, sr, new RectF(0, 0, W, H), pic);
+                        if (faces != null && it.kind == MovieSense.CLIP) { // 🙈 a clip: looked at twice a second, the boxes held between
+                            Integer last = blurAt.get(i);
+                            if (last == null || k - last >= FPS / 2) { blur.put(i, faces.unknown(src)); blurAt.put(i, k); }
+                        }
+                    }
                     cv.restore();
-                    if (it.caption != null && !it.caption.trim().isEmpty()) caption(cv, W, H, it.caption.trim(), tf, MovieSense.textAlpha(local, len) * Math.max(0, Math.min(1, al)));
+                    if (faces != null && it.kind == MovieSense.CLIP && blur.get(i) != null) MovieDraw.blurBoxes(cv, frame, blur.get(i));
+                    // words: subtitles first (when one is on now), else the caption (popping on the beat when chosen)
+                    String sub = subAt(it, local);
+                    if (sub != null) MovieDraw.subtitle(cv, W, H, sub, tf, al);
+                    else if (it.caption != null && !it.caption.trim().isEmpty()) {
+                        if (p.kinetic) {
+                            long[] at = kin.get(i);
+                            if (at == null) { at = AutoSense.wordTimes(it.caption.trim().split("\\s+").length, starts[i], starts[i] + len, p.beats); kin.put(i, at); }
+                            MovieDraw.kinetic(cv, W, H, it.caption.trim(), at, t, tf, MovieSense.textAlpha(local, len) * al);
+                        } else caption(cv, W, H, it.caption.trim(), tf, MovieSense.textAlpha(local, len) * al);
+                    }
                     if (local + 1000 / FPS >= len) { // (this item is over: free it)
                         Bitmap b = photos.remove(i);
                         if (b != null) b.recycle();
                         ClipReader r = readers.remove(i);
                         if (r != null) r.close();
+                        Bitmap cb = cineBase.remove(i);
+                        if (cb != null) cb.recycle();
+                        Bitmap cm = cineMask.remove(i);
+                        if (cm != null) cm.recycle();
+                        List<Bitmap> sf = stops.remove(i);
+                        if (sf != null) for (Bitmap x : sf) x.recycle();
+                        freeGrid(grids.remove(i));
+                        depths.remove(i);
                     }
                 }
+                if (route != null && mainClip != null && mainClip.takenAt > 0) { // 🏍️ speed + where on the route
+                    long abs = mainClip.takenAt + mainSrc;
+                    if (abs >= tripA - 300_000 && abs <= tripB + 300_000) MovieDraw.dash(cv, W, H, AutoSense.speedAt(tripTs, tripKmh, abs), route, AutoSense.along(tripTs, tripA, tripB, abs), tf);
+                }
                 if (p.title != null && !p.title.trim().isEmpty() && t < MovieSense.TITLE_MS) title(cv, W, H, p.title.trim(), th, tf, MovieSense.textAlpha(t, MovieSense.TITLE_MS));
+                if (p.letterbox) MovieDraw.letterbox(cv, W, H);
                 out.frame(frame, t * 1000L);
                 if (aac != null) aac.until(out.videoUs(), out);
                 if (k % 15 == 0) pr.at((preview ? "▶️ ముందుచూపు " : "🎞️ ") + MovieSense.clock(t) + " / " + MovieSense.clock(total));
@@ -208,6 +371,12 @@ final class MovieMaker {
         } finally {
             for (ClipReader r : readers.values()) try { r.close(); } catch (Exception ignored) {}
             for (Bitmap b : photos.values()) b.recycle();
+            for (Bitmap b : cineBase.values()) b.recycle();
+            for (Bitmap b : cineMask.values()) b.recycle();
+            for (List<Bitmap> l : stops.values()) for (Bitmap b : l) b.recycle();
+            for (Object[] g : grids.values()) freeGrid(g);
+            if (dm != null) try { dm.close(); } catch (Exception ignored) {}
+            if (faces != null) faces.close();
             if (out != null) out.abandon();
             try { if (pfd != null) pfd.close(); } catch (Exception ignored) {}
             try { if (raf != null) raf.close(); } catch (Exception ignored) {}
@@ -215,6 +384,63 @@ final class MovieMaker {
                 if (ok) ProCam.finish(c, res.uri);
                 else try { c.getContentResolver().delete(res.uri, null, null); } catch (Exception ignored) {}
             }
+        }
+    }
+
+    /** ✍️ The subtitle on at local (ms in the item), or null. */
+    static String subAt(MovieSense.Item it, long local) {
+        for (String s : it.subs) {
+            String[] f = s.split("\\|", 3);
+            if (f.length < 3) continue;
+            try { if (local >= Long.parseLong(f[0]) && local < Long.parseLong(f[1])) return f[2]; } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    /** 🔲 2–4 shots at once: photos with a slow zoom, clips playing in their tiles. state = {Bitmap[] or ClipReader per tile}. */
+    private static void drawGrid(Context c, Canvas cv, int W, int H, MovieSense.Item it, int i, long local, long len, Map<Integer, Object[]> grids,
+                                 MovieSense.Project p, MovieLook.Faces faces, float al) throws IOException {
+        int n = Math.min(4, it.parts.size());
+        if (n == 0) return;
+        double[][] cells = StudioFx.collage(StudioFx.collageFor(n));
+        Object[] st = grids.get(i);
+        if (st == null) { st = new Object[n]; grids.put(i, st); }
+        float gap = Math.min(W, H) * 0.012f;
+        Paint pic = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        pic.setAlpha(Math.round(255 * al));
+        float prog = local / (float) Math.max(1, len);
+        for (int k = 0; k < n; k++) {
+            String[] tl = MovieSense.tile(it.parts.get(k));
+            if (tl == null) continue;
+            RectF box = new RectF((float) cells[k][0] * W + gap, (float) cells[k][1] * H + gap, (float) cells[k][2] * W - gap, (float) cells[k][3] * H - gap);
+            int bw = Math.max(16, Math.round(box.width())) & ~1, bh = Math.max(16, Math.round(box.height())) & ~1;
+            if ("1".equals(tl[0])) {
+                ClipReader rd = st[k] instanceof ClipReader ? (ClipReader) st[k] : null;
+                long in = Long.parseLong(tl[2]), outMs = Long.parseLong(tl[3]);
+                if (rd == null) { rd = new ClipReader(c, Uri.parse(tl[1]), in * 1000, bw, bh); st[k] = rd; }
+                Bitmap b = rd.at(Math.min(outMs, in + local) * 1000);
+                cv.drawBitmap(b, null, box, pic);
+            } else {
+                Bitmap b = st[k] instanceof Bitmap ? (Bitmap) st[k] : null;
+                if (b == null) {
+                    b = StudioRender.decode(c, Uri.parse(tl[1]), Math.max(300_000L, (long) (bw * (double) bh * 1.6)));
+                    if (faces != null) {
+                        List<float[]> bx = faces.unknown(b);
+                        if (!bx.isEmpty()) { if (!b.isMutable()) { Bitmap m = b.copy(Bitmap.Config.ARGB_8888, true); b.recycle(); b = m; } MovieDraw.blurBoxes(new Canvas(b), b, bx); }
+                    }
+                    st[k] = b;
+                }
+                float[] r = MovieSense.kenBurns(k % 2 == 0 ? MovieSense.M_IN : MovieSense.M_OUT, prog, b.getWidth(), b.getHeight(), bw, bh);
+                cv.drawBitmap(b, new Rect(Math.round(r[0]), Math.round(r[1]), Math.round(r[2]), Math.round(r[3])), box, pic);
+            }
+        }
+    }
+
+    private static void freeGrid(Object[] st) {
+        if (st == null) return;
+        for (Object o : st) {
+            if (o instanceof ClipReader) try { ((ClipReader) o).close(); } catch (Exception ignored) {}
+            else if (o instanceof Bitmap) ((Bitmap) o).recycle();
         }
     }
 
@@ -240,9 +466,15 @@ final class MovieMaker {
         return StudioRender.decode(c, u, Math.max(400_000L, want));
     }
 
-    /** The colour for one item: the look (his, else the theme's) and, when on, the light set from its own picture. */
-    private static ColorMatrixColorFilter filter(MovieSense.Project p, MovieSense.Theme th, Bitmap b) {
+    /** The colour for one item: the look (his, else the theme's), 🎨 one look when chosen, and, when on, the light set from its own picture. */
+    private static ColorMatrixColorFilter filter(MovieSense.Project p, MovieSense.Theme th, Bitmap b, float[][] refCol) {
         float[] m = MovieSense.look(p.look > 0 ? p.look : th.look);
+        if (p.match && b != null) { // 🎨 one look: each picture's colours moved toward the first one's
+            float[] st = MovieLook.colours(b);
+            if (refCol[0] == null) refCol[0] = st;
+            else m = MovieSense.concat(m, AutoSense.matchMatrix(new float[]{st[0], st[1], st[2]}, new float[]{st[3], st[4], st[5]},
+                    new float[]{refCol[0][0], refCol[0][1], refCol[0][2]}, new float[]{refCol[0][3], refCol[0][4], refCol[0][5]}, 0.8f));
+        }
         if (p.autoLight && b != null) {
             int sw = 48, sh = Math.max(8, Math.round(48f * b.getHeight() / Math.max(1, b.getWidth())));
             Bitmap s = Bitmap.createScaledBitmap(b, sw, sh, true);

@@ -32,6 +32,9 @@ final class ClipReader implements AutoCloseable {
     /** (steadying) per frame: pts → crop offsets in upright pixels. */
     long[] stPts;
     float[] stX, stY;
+    /** (📱 reel follow, 14 Dec) per frame: pts → where the person is across (0..1); the crop keeps them in. */
+    long[] fwPts;
+    float[] fwX;
 
     ClipReader(Context c, Uri u, long startUs, int ow, int oh) throws IOException {
         info = new VideoIn(c, u);
@@ -105,7 +108,11 @@ final class ClipReader implements AutoCloseable {
         float margin = stPts != null ? 0.9f : 1f; // (steadying needs room to move)
         float cw = (float) (ow / k * margin), ch = (float) (oh / k * margin);
         float l = (W - cw) / 2, t = (H - ch) / 2;
-        if (stPts != null) {
+        if (fwPts != null && fwPts.length > 0) {
+            int lo = 0, hi = fwPts.length - 1;
+            while (lo < hi) { int m = (lo + hi) >>> 1; if (fwPts[m] < pts) lo = m + 1; else hi = m; }
+            l = Math.max(0, Math.min(W - cw, fwX[lo] * W - cw / 2));
+        } else if (stPts != null) {
             int i = nearest(pts);
             l = Math.max(0, Math.min(W - cw, l + stX[i]));
             t = Math.max(0, Math.min(H - ch, t + stY[i]));
@@ -155,6 +162,13 @@ final class ClipReader implements AutoCloseable {
         for (int i = 0; i < n; i++) { p[i] = pts.get(i)[0]; dx[i] = mv.get(i)[0]; dy[i] = mv.get(i)[1]; }
         int smallW = v.rotation % 180 == 0 ? gw : gh;
         return new Object[]{p, dx, dy, smallW, v.uprightW(), v.fps};
+    }
+
+    /** 📱 Keeps the person (cx 0..1 across, per pts) inside the cut of a reel; replaces steadying. */
+    void follow(long[] pts, float[] cx) {
+        if (pts == null || cx == null || pts.length == 0 || pts.length != cx.length) return;
+        fwPts = pts;
+        fwX = cx;
     }
 
     /** Turns moves() into this reader's steadying offsets (upright pixels). */

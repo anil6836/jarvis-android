@@ -119,6 +119,38 @@ final class Ears implements ListenMic {
         this.p = p;
     }
 
+    /** The sound rate the ears models get (mono 16-bit). */
+    static final int WAV_RATE = RATE;
+
+    /**
+     * 🪄 ✍️ A video's speech (mono 16-bit WAV at WAV_RATE, a few seconds) → words, by the same ears model and key he
+     * chose in Settings (only on his tap, the cost said first). "" when nothing was said; throws on a key / network error.
+     */
+    static String fromWav(Context c, Prefs p, byte[] wav) throws Exception {
+        if (!chosen(p)) throw new IllegalStateException("ears model not chosen");
+        Ears e = new Ears(c, p);
+        String m = e.myMode();
+        String key = ("gemini".equals(m) ? p.geminiKey() : "sarvam".equals(m) ? p.sarvamKey() : p.openAiKey()).trim();
+        if (key.isEmpty()) throw new IllegalStateException("no key");
+        String t = "gemini".equals(m) ? e.gemini(key, wav) : "sarvam".equals(m) ? e.sarvam(key, wav) : e.openAi(key, wav);
+        t = clean(t == null ? "" : t);
+        return noiseWords(t, false) ? "" : t;
+    }
+
+    /** 44.1 kHz stereo shorts → a WAV for fromWav (mono, WAV_RATE). */
+    static byte[] wavFrom(short[] st, int rate, int fromFrame, int frames) {
+        int n = (int) ((long) frames * RATE / rate);
+        byte[] h = Talk.wavHeader(n * 2);
+        byte[] out = java.util.Arrays.copyOf(h, h.length + n * 2);
+        for (int i = 0; i < n; i++) {
+            int f = fromFrame + (int) ((long) i * rate / RATE);
+            int v = f * 2 + 1 < st.length ? (st[f * 2] + st[f * 2 + 1]) / 2 : 0;
+            out[h.length + i * 2] = (byte) v;
+            out[h.length + i * 2 + 1] = (byte) (v >> 8);
+        }
+        return out;
+    }
+
     /** Main thread. Waits up to waitMs for him to start talking, then hears him out (a question: at most 20 s). */
     void start(long waitMs, Callback callback) { start(waitMs, false, callback); }
 
