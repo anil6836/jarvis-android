@@ -74,7 +74,12 @@ final class ScreenLive implements LiveSession.Listener, Tools.Host, GeminiLive.S
         Activity a = h.screen();
         if (a == null || a.isFinishing()) return false;
         if (a.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false;
-        if (!Net.online(a)) { h.line("📴 నెట్ లేదు: Live కాకుండా మామూలుగా వింటున్నాను"); return false; }
+        if (!Net.online(a)) { // (a toast too: the screen's own "🎙️ చెప్పండి Sir…" line comes right after and covers the line)
+            String why = "📴 నెట్ లేదు: Live కాకుండా మామూలుగా వింటున్నాను";
+            h.line(why);
+            android.widget.Toast.makeText(a, why, android.widget.Toast.LENGTH_LONG).show();
+            return false;
+        }
         if (CallControl.busyWithCall()) { h.line("📞 కాల్‌లో ఉన్నప్పుడు వినను"); return true; }
         Store store = Store.get(a);
         Tools tools = new Tools(this, store, p);
