@@ -35,7 +35,75 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
         boolean front();
         /** During the "✋ వద్దు" wait: his words go there first (true = used). */
         boolean waitWords(String words);
+        /** 🖥️ The screen is working on his words (an AI answer coming): Live waits longer for its words. */
+        default boolean busy() { return false; }
     }
+
+    // ================================================================ 🖥️ ⚡ Gemini Live here (17 Dec)
+
+    /** Live inside this screen (null until first used). */
+    private ScreenLive screenLive;
+
+    /** Live is running here now. */
+    boolean liveOpen() { return screenLive != null && screenLive.open(); }
+
+    /** The screen's Telugu name, for Live and its bar. */
+    static String titleOf(Activity a) {
+        String n = a == null ? "" : a.getClass().getSimpleName();
+        switch (n) {
+            case "PcbActivity": return "PCB బోర్డ్";
+            case "CircuitLabActivity": return "సర్క్యూట్ ల్యాబ్";
+            case "WorkshopActivity": return "3D వర్క్‌షాప్";
+            case "AppStudioActivity": return "యాప్ స్టూడియో";
+            case "GameStudioActivity": return "గేమ్ స్టూడియో";
+            case "LibraryActivity": return "లైబ్రరీ";
+            case "StudioActivity": return "ఫోటో స్టూడియో";
+            case "MovieActivity": return "వీడియో ఎడిటర్";
+            case "ProCameraActivity": return "ప్రో కెమెరా";
+            default: return "Jarvis స్క్రీన్";
+        }
+    }
+
+    /** One English line about the screen, for Live. */
+    static String aboutOf(Activity a) {
+        String n = a == null ? "" : a.getClass().getSimpleName();
+        switch (n) {
+            case "PcbActivity": return "he designs and builds circuit boards: parts, wiring, soldering steps";
+            case "CircuitLabActivity": return "a circuit simulator: parts, wires, meters, what happens when it runs";
+            case "WorkshopActivity": return "3D models he builds and changes";
+            case "AppStudioActivity": return "apps he makes with Jarvis";
+            case "GameStudioActivity": return "games he makes with Jarvis";
+            case "LibraryActivity": return "his books, documents and notes: finding, reading and asking about them";
+            case "StudioActivity": return "his photo editor: light, colour, looks, text, crops";
+            case "MovieActivity": return "his video editor: shots, music, titles, making the video";
+            case "ProCameraActivity": return "his pro camera: shooting photos and videos, modes, zoom, settings";
+            default: return "";
+        }
+    }
+
+    /** Starts Live here; false when it can't now (the usual way listens instead). */
+    private boolean startLive() {
+        if (screenLive == null) screenLive = new ScreenLive(new ScreenLive.Host() {
+            @Override public Activity screen() { return o.screen(); }
+            @Override public String title() { return titleOf(o.screen()); }
+            @Override public String about() { return aboutOf(o.screen()); }
+            @Override public boolean take(String words) {
+                if (stopped) return false;
+                voiceFlow = true;
+                if (o.waitWords(words)) return true;
+                return o.take(words);
+            }
+            @Override public boolean busy() { return o.busy(); }
+            @Override public void line(String text) { if (!stopped) o.line(text); }
+            @Override public void liveState(boolean on) { if (!stopped) state(on ? LISTENING : IDLE); }
+        }, p);
+        if (voice != null && voice.speaking) voice.stopSpeaking();
+        if (voice != null && voice.listening) voice.cancelListening();
+        main.removeCallbacks(listenR);
+        return screenLive.start();
+    }
+
+    private void stopLive(String why) { if (screenLive != null) screenLive.stop(why); }
 
     static final int IDLE = 0, LISTENING = 1, THINKING = 2, SPEAKING = 3;
     private static final int OPEN = 0, YES = 1, NO = 2;
@@ -84,6 +152,8 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
     void wake() {
         if (stopped) return;
         if (CallControl.busyWithCall()) { o.line("📞 కాల్‌లో ఉన్నప్పుడు వినను"); idle(); return; } // (nothing heard or said during a call)
+        if (liveOpen()) return; // (Live is already listening here)
+        if (dictate == null && ScreenLive.wanted(p) && startLive()) return; // 🖥️ ⚡ Live here, as on the main screen
         ensure();
         if (voice.speaking) voice.stopSpeaking();
         followUp = false;
@@ -109,6 +179,7 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
     /** 🎙️ tapped: listen now, or stop listening. */
     void tap() {
         if (stopped) return;
+        if (liveOpen()) { stopLive("bye"); return; } // (🎙️ again: Live ends)
         if (dictate != null && voice != null && voice.listening) { java.util.function.Consumer<String> d = dictate; dictate = null; voice.cancelListening(); idle(); d.accept(""); return; }
         if (voice != null && voice.listening) { voice.cancelListening(); idle(); return; }
         wake();
@@ -117,6 +188,7 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
     /** The "✋ వద్దు" wait: a short listen for his word (the mic stays his). */
     void listenShort(int seconds) {
         if (stopped || CallControl.busyWithCall()) return;
+        if (liveOpen()) return; // (Live hears him already)
         ensure();
         if (voice.speaking || voice.listening) return;
         hold();
@@ -126,7 +198,7 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
     }
 
     /** He is saying something right now (the "వద్దు" wait holds on for it). */
-    boolean hearing() { return voice != null && (understanding || voice.listening && !lastPartial.isEmpty()); }
+    boolean hearing() { return liveOpen() || voice != null && (understanding || voice.listening && !lastPartial.isEmpty()); }
 
     /** (E) Jarvis is saying something here now (the 🎓 show waits for its line to end). */
     boolean speaking() { return state == SPEAKING; }
@@ -213,6 +285,7 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
     /** Jarvis says this here (his voice), then listens once more when he is still on the workshop. */
     void say(String text, boolean thenListen) {
         if (stopped || text == null || text.trim().isEmpty()) return;
+        if (screenLive != null && screenLive.reply(text)) return; // 🖥️ Live says it
         if (CallControl.busyWithCall()) { idle(); return; }
         ensure();
         main.removeCallbacks(listenR);
@@ -230,6 +303,7 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
      */
     void readAloud(String text) {
         if (stopped || text == null || text.trim().isEmpty()) return;
+        if (screenLive != null && screenLive.reply(text)) return; // 🖥️ Live says it
         if (CallControl.busyWithCall()) { idle(); return; }
         ensure();
         main.removeCallbacks(listenR);
@@ -420,6 +494,7 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
 
     /** The workshop went behind another screen: no more listening (an answer being said is left to finish). */
     void away() {
+        stopLive("away"); // (Live ends when the screen goes behind)
         main.removeCallbacks(listenR);
         followUp = false;
         if (voice != null && voice.listening) voice.cancelListening();
@@ -440,6 +515,7 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
     /** (⚡ the circuit lab) Words it took but, after all, are not about its board: Jarvis's brain answers them, as if never taken. */
     void toBrain(String text) {
         if (text == null || text.trim().isEmpty()) return;
+        if (screenLive != null && screenLive.notMine()) return; // 🖥️ Live: not this screen's job after all (Live / the brain answers)
         main.post(() -> { if (!stopped) think(text.trim()); });
     }
 
@@ -449,6 +525,7 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
     }
 
     void shutdown() {
+        stopLive("away");
         stopped = true;
         generation++;
         main.removeCallbacksAndMessages(null);

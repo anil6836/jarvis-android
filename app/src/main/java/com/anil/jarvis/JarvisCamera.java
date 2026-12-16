@@ -454,7 +454,7 @@ public class JarvisCamera extends Activity implements VoiceIO.Listener, ScanActi
             speakBar.setVisibility(reading ? View.VISIBLE : View.GONE);
             if (reading) pauseBtn.setText(voice.isPaused() ? "▶ కొనసాగించు" : "⏸ ఆపు");
         }
-        if (micBtn != null) micBtn.setText(!listenOn ? "🔇\nమైక్ ఆఫ్" : voice != null && voice.listening ? "🎙️\nవింటున్నా"
+        if (micBtn != null) micBtn.setText(liveOpen() ? "🔴\nLive" : !listenOn ? "🔇\nమైక్ ఆఫ్" : voice != null && voice.listening ? "🎙️\nవింటున్నా"
                 : wakeMode() && !engaged ? "🎙️\nనొక్కి అడుగు" : "🎙️\nఆన్");
         if (orb != null) orb.setState(busy ? HoloOrb.THINKING : speaking ? HoloOrb.SPEAKING : voice != null && voice.listening ? HoloOrb.LISTENING : HoloOrb.IDLE);
     }
@@ -546,6 +546,7 @@ public class JarvisCamera extends Activity implements VoiceIO.Listener, ScanActi
 
     @Override protected void onPause() {
         super.onPause();
+        if (screenLive != null) screenLive.stop("away"); // (Live ends when the camera goes behind)
         try { Power.sample(this); } catch (Throwable ignored) {} // V12: the camera's minutes, credited while it is still open
         open = false;
         main.removeCallbacks(qrTick);
@@ -597,7 +598,41 @@ public class JarvisCamera extends Activity implements VoiceIO.Listener, ScanActi
         if (listenOn) main.postDelayed(relisten, ms);
     }
 
+    // ---- 🖥️ ⚡ Gemini Live in the camera (17 Dec): "Jarvis" / 🎙️ opens the same Live line as the main screen; his
+    // words go to the camera as now (its commands at once, questions about the picture to its AI), Live says its answers.
+    private ScreenLive screenLive;
+
+    private boolean liveOpen() { return screenLive != null && screenLive.open(); }
+
+    /** With ⚡ Live chosen: Live starts here (true), or the usual mic listens (false). */
+    private boolean startLive() {
+        if (!ScreenLive.wanted(p)) return false;
+        if (screenLive == null) screenLive = new ScreenLive(new ScreenLive.Host() {
+            @Override public android.app.Activity screen() { return JarvisCamera.this; }
+            @Override public String title() { return "Jarvis కెమెరా"; }
+            @Override public String about() { return "his live camera: his words are camera commands (zoom, torch, freeze, scan, close) or questions about what "
+                    + "the camera sees now; the camera itself looks at the picture and answers"; }
+            @Override public boolean take(String words) { if (!open) return false; heard(words); return true; }
+            @Override public long replyMs() { return 25_000; } // (a look at the picture takes a few seconds)
+            @Override public boolean busy() { return busy; }
+            @Override public void line(String text) { if (open) partial.setText(text); }
+            @Override public void liveState(boolean on) { if (!on && open) { refreshButtons(); idle(); } else refreshButtons(); }
+        }, p);
+        main.removeCallbacks(relisten);
+        if (voice.listening) voice.cancelListening();
+        if (voice.speaking) { voice.stopSpeaking(); speaking = false; }
+        engaged = true;
+        camHold(); // (the mic is the camera's: the wake word lets go)
+        return screenLive.start();
+    }
+
     private void listenNow() {
+        if (liveOpen()) return; // (Live hears him here)
+        if (ScreenLive.wanted(p) && Net.online(this)) { // ⚡ Live chosen: no ordinary mic; "Jarvis" / 🎙️ opens Live
+            if (wakeMode()) { if (engaged) { engaged = false; idle(); } }
+            else partial.setText("🎙️ నొక్కండి: ⚡ Live వింటుంది");
+            return;
+        }
         if (!open || !listenOn || busy || voice.listening) return;
         if ((speaking || voice.speaking) && !voice.isPaused()) return; // (a held speech: he may say "కొనసాగించు")
         if (wakeMode() && !engaged) { idle(); return; } // nothing going on: wait for "Jarvis" silently
@@ -650,6 +685,8 @@ public class JarvisCamera extends Activity implements VoiceIO.Listener, ScanActi
     /** "Jarvis" heard while the camera waits (WakeService has already let go of the mic): listen to him now. */
     private void onWakeWord() {
         if (!open) return;
+        if (liveOpen()) return;
+        if (startLive()) return; // 🖥️ ⚡ Live here
         if (commentaryOn) setCommentary(false, true); // "Jarvis": the commentary stops, he is talking
         if (!listenOn) { listenOn = true; failsInRow = 0; }
         engaged = true;
@@ -683,6 +720,8 @@ public class JarvisCamera extends Activity implements VoiceIO.Listener, ScanActi
 
     /** 🎙️ tapped: in wake mode, listen now (or stop listening); otherwise the always-on mic on / off. */
     private void micTap() {
+        if (liveOpen()) { screenLive.stop("bye"); return; } // (🎙️ again: Live ends)
+        if (startLive()) { refreshButtons(); return; } // 🖥️ ⚡ Live here
         if (voice.listening) { if (wakeMode()) idle(); else toggleListen(); return; } // listening: stop
         if (!wakeMode() && listenOn && engaged) { toggleListen(); return; } // always listening: 🎙️ turns it off
         if (!listenOn) { listenOn = true; failsInRow = 0; WakeService.cameraWake = wakeRunnable; }
@@ -812,6 +851,13 @@ public class JarvisCamera extends Activity implements VoiceIO.Listener, ScanActi
 
     /** Words in the captions, read aloud. */
     private void say(String text) {
+        if (screenLive != null && screenLive.reply(text)) { // 🖥️ Live says it (the words stay on the screen)
+            remark = false;
+            captionBase = text == null ? "" : text;
+            caption.setText(captionBase);
+            capScroll.scrollTo(0, 0);
+            return;
+        }
         remark = false;
         main.removeCallbacks(relisten); // (a listen starting now would cut the answer)
         captionBase = text == null ? "" : text;

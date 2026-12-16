@@ -250,13 +250,7 @@ public class CaseActivity extends Activity {
             @Override public void afterTextChanged(android.text.Editable s) {}
         });
         filterRow.addView(filterBox, new LinearLayout.LayoutParams(0, -2, 1));
-        filterRow.addView(icon("🎙️", v -> {
-            try {
-                Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "te-IN").putExtra(RecognizerIntent.EXTRA_PROMPT, "ఏవి చూపించాలి?");
-                startActivityForResult(i, REQ_VOICE);
-            } catch (Exception e) { Toast.makeText(this, "మాటతో వెతకడం ఈ ఫోన్‌లో లేదు", Toast.LENGTH_SHORT).show(); }
-        }));
+        filterRow.addView(icon("🎙️", v -> Dictate.once(this, "ఏవి చూపించాలి?", t -> { filterRow.setVisibility(View.VISIBLE); filterBox.setText(t); }))); // (his chosen ears: no beeps)
         filterRow.addView(icon("✕", v -> { filterBox.setText(""); filterRow.setVisibility(View.GONE); }));
         filterRow.setVisibility(View.GONE);
         top.addView(filterRow);

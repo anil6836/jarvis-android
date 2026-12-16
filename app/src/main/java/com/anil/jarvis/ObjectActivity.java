@@ -358,12 +358,10 @@ public class ObjectActivity extends Activity {
     private static final int REQ_VOICE = 61;
     private boolean askOnly;
 
-    private void listen() {
-        try {
-            startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "te-IN")
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "\"తిప్పు\", \"కింద చూపించు\", \"విడదీయి\", లేదా ఈ వైపు గురించి అడగండి"), REQ_VOICE);
-        } catch (Exception e) { Toast.makeText(this, "వాయిస్ అందుబాటులో లేదు", Toast.LENGTH_SHORT).show(); }
+    private void listen() { // (his chosen ears: no beeps)
+        final boolean ask = askOnly;
+        askOnly = false;
+        Dictate.once(this, "\"తిప్పు\", \"కింద చూపించు\", \"విడదీయి\", లేదా ఈ వైపు గురించి అడగండి", t -> { if (ask) askAboutView(t); else heard(t); });
     }
 
     @Override protected void onActivityResult(int code, int result, Intent d) {

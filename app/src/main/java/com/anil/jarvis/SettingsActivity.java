@@ -102,6 +102,8 @@ public class SettingsActivity extends Activity {
     private TextView updateInfo, updateBtn;
     private ScrollView pageScroll;
     private Switch web, voice, followUp, wake, natural, liveMode, bargeIn, jarvisWord, announceCalls, briefing, briefingSpeak, listenOnOpen, compactPanel, camAlways;
+    /** 🖥️ (17 Dec) ⚡ Gemini Live inside PCB, the cameras, the studios, the workshop, the video editor too. */
+    private Switch liveScreens;
     /** ⚡ వేగం: each speed change on its own (Prefs.speedG / K / F / E). */
     private Switch speedG, speedK, speedF, speedE, speedA, speed5, speedB, voiceGuard;
     private TextView briefingTime, screenInfo;
@@ -716,7 +718,15 @@ public class SettingsActivity extends Activity {
         LinearLayout other = new LinearLayout(this);
         other.setOrientation(LinearLayout.VERTICAL);
         other.setPadding(Ui.dp(this, 24), 0, 0, 0);
-        other.addView(Ui.text(this, "మెసేజ్ కార్డ్, కెమెరా, ఫ్లోటింగ్ బటన్ ఎలా వినాలి:", 14, Ui.MUTED));
+        liveScreens = new Switch(this);
+        liveScreens.setText("🖥️ PCB, Jarvis కెమెరా, ప్రో కెమెరా, ఫోటో స్టూడియో, వీడియో ఎడిటర్, వర్క్‌షాప్, సర్క్యూట్ ల్యాబ్, యాప్ / గేమ్ స్టూడియో, లైబ్రరీ లో కూడా ⚡ Live "
+                + "(అక్కడ 🎙️ / \"Jarvis\" = అదే Live, అంతే వేగం; ఆఫ్: కింది పద్ధతితో వింటాయి)");
+        liveScreens.setTextColor(skin != null ? pal.ink : Ui.TEXT);
+        liveScreens.setTextSize(15);
+        liveScreens.setChecked(ScreenLive.switchOn(prefs));
+        liveScreens.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        other.addView(liveScreens, new LinearLayout.LayoutParams(-1, -2));
+        other.addView(Ui.text(this, "Live కాని చోట్ల ఎలా వినాలి (మెసేజ్ కార్డ్, ఫ్లోటింగ్ బటన్; పై స్విచ్ ఆఫ్ అయితే ఆ స్క్రీన్‌లు కూడా):", 14, Ui.MUTED));
         earsOther = new RadioGroup(this);
         earsOther.addView(radio(85, "OpenAI (సొంత మైక్)"));
         earsOther.addView(radio(86, "Gemini (సొంత మైక్)"));
@@ -2623,6 +2633,7 @@ public class SettingsActivity extends Activity {
         e.putBoolean("listen_on_open", listenOnOpen.isChecked());
         e.putBoolean("compact_panel", compactPanel.isChecked());
         e.putBoolean("cam_always_listen", camAlways.isChecked());
+        if (liveScreens != null) e.putBoolean("live_screens", liveScreens.isChecked());
         int ww = wakeWhen.getCheckedRadioButtonId();
         e.putString("wake_when", ww == 22 ? "charging" : ww == 21 ? "screen_on" : "always");
         e.putBoolean("announce_calls", announceCalls.isChecked());

@@ -645,13 +645,8 @@ public class JarvisMaps extends Activity implements JarvisMapView.Listener {
         try { getSystemService(InputMethodManager.class).hideSoftInputFromWindow(search.getWindowToken(), 0); } catch (Exception ignored) {}
     }
 
-    private void voiceSearch() {
-        try {
-            startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "te-IN").putExtra(RecognizerIntent.EXTRA_PROMPT, "ఎక్కడికి? / ఏం వెతకాలి?"), REQ_VOICE);
-        } catch (Exception e) {
-            Toast.makeText(this, "ఈ ఫోన్‌లో మాట వెతకడం లేదు; టైప్ చేయండి.", Toast.LENGTH_SHORT).show();
-        }
+    private void voiceSearch() { // (his chosen ears: no beeps)
+        Dictate.once(this, "ఎక్కడికి? / ఏం వెతకాలి?", t -> { search.setText(t); doSearch(t); });
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {

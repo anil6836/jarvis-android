@@ -230,6 +230,44 @@ final class GeminiLive implements LiveTalk {
     private volatile String lastSaidText = "";
     private volatile JSONObject turnUsage;
 
+    /**
+     * 🖥️ (17 Dec) Live inside another Jarvis screen (PCB, the cameras, studios, the video editor…): that screen's own jobs
+     * go to it (the this_screen tool; in brain mode, his words go to it before the brain).
+     */
+    interface ScreenHook {
+        /** The screen's Telugu name ("PCB బోర్డ్"). */
+        String title();
+        /** One English line: what this screen is, for Live. */
+        String about();
+        /**
+         * His words for the screen (any thread but main; it waits for the screen): null = not for the screen; "" = done;
+         * LATER = the screen is still working (its words come later as a SCREEN: message); otherwise the screen's words.
+         */
+        String run(String words);
+    }
+
+    static final String LATER = "\u0001later";
+
+    /** The screen this talk runs in (null: the main screen, as always). */
+    private volatile ScreenHook screen;
+
+    GeminiLive screen(ScreenHook h) { screen = h; return this; }
+
+    /** The screen's answer, as this_screen gives it to Live. */
+    private String screenResult(String words) {
+        ScreenHook h = screen;
+        try {
+            if (h == null) return new JSONObject().put("handled", false).toString();
+            String r = h.run(words);
+            if (r == null) return new JSONObject().put("handled", false).put("note", "Not a job for this screen: answer him yourself or use your other tools.").toString();
+            if (LATER.equals(r)) return new JSONObject().put("handled", true).put("say", "")
+                    .put("note", "The screen is still working on it. Say one very short line like 'చేస్తోంది Sir'; its words will come as a SCREEN: message.").toString();
+            return new JSONObject().put("handled", true).put("say", r.isEmpty() ? "సరే Sir, చేశాను." : r).toString();
+        } catch (Exception e) {
+            return "{\"handled\":false}";
+        }
+    }
+
     GeminiLive(Context c, Prefs prefs, Tools tools, Brain brain, LiveSession.Listener l) {
         this.ctx = c.getApplicationContext();
         this.prefs = prefs;
@@ -306,6 +344,8 @@ final class GeminiLive implements LiveTalk {
                 : everReady && !resuming && liveRules && brain != null
                 ? brain.liveInstructions(store.chat()) + GeminiLiveProto.rules(prefs.realName()) // (a fresh line: the talk so far goes with it)
                 : baseInstr + (liveRules ? GeminiLiveProto.rules(prefs.realName()) : "");
+        ScreenHook sh = screen;
+        if (sh != null) setupInstr += GeminiLiveProto.screenRules(sh.title(), sh.about(), brainMode); // 🖥️ inside another screen
         WebSocket old = ws;
         if (old != null) try { old.close(1000, "moving"); } catch (Exception ignored) {}
         Request req;
@@ -325,10 +365,13 @@ final class GeminiLive implements LiveTalk {
                 if (my != attempt || closed) return;
                 try {
                     boolean waits = (features & GeminiLiveProto.WAIT) != 0;
+                    org.json.JSONArray fns = brainMode ? GeminiLiveProto.earsFunctions(waits) // (the brain searches and does everything)
+                            : GeminiLiveProto.functions(tools.geminiTools(), (features & GeminiLiveProto.SEARCH) == 0, waits,
+                            (features & GeminiLiveProto.MANY) != 0);
+                    ScreenHook sh2 = screen;
+                    if (sh2 != null && !brainMode) fns.put(GeminiLiveProto.screenFn(sh2.title(), waits)); // 🖥️ the screen's own jobs
                     w.send(GeminiLiveProto.setup(model, prefs.geminiLiveVoice(), setupInstr,
-                            brainMode ? GeminiLiveProto.earsFunctions(waits) // (the brain searches and does everything)
-                                    : GeminiLiveProto.functions(tools.geminiTools(), (features & GeminiLiveProto.SEARCH) == 0, waits,
-                                    (features & GeminiLiveProto.MANY) != 0),
+                            fns,
                             sentFeatures(), resumeHandle,
                             prefs.livePatient() ? 800 : 500, startSensitivity()).toString());
                 } catch (Exception e) {
@@ -959,6 +1002,9 @@ final class GeminiLive implements LiveTalk {
             case "live_voice":
                 result = changeVoice(args.optString("voice"));
                 break;
+            case "this_screen": // 🖥️ inside another screen: its own job
+                result = screenResult(args.optString("words"));
+                break;
             default:
                 result = tools.execute(name, args);
         }
@@ -1121,6 +1167,13 @@ final class GeminiLive implements LiveTalk {
             if (turnAt != 0 && Tools.echoTurns.contains(turnAt) && !his.isEmpty() && GeminiLiveProto.mostlyEcho(his, lastSaidText)) {
                 return new JSONObject().put("ok", false).put("error", "own_voice").put("say", "")
                         .put("note", "Those words were your own voice heard back, not his. Say nothing at all.").toString();
+            }
+            ScreenHook sh = screen;
+            if (sh != null) { // 🖥️ inside another screen: its own words / jobs first
+                String t = asked.trim();
+                if (t.startsWith("SCREEN:")) return said(true, null, t.substring(7).trim());
+                String r = sh.run(asked);
+                if (r != null) return said(true, null, LATER.equals(r) ? "చేస్తోంది Sir." : r.isEmpty() ? "సరే Sir, చేశాను." : r);
             }
             if (!prefs.hasBrain()) return said(false, "no key", "Jarvis మెదడుకి API key లేదు. సెట్టింగ్స్ → Jarvis మెదడు లో పెట్టండి.");
             Brain.Status st = new Brain.Status() {

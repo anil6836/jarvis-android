@@ -392,6 +392,30 @@ final class GeminiLiveProto {
                 + "- Don't say the words 'Jarvis' or 'stop' yourself while talking: " + name + " says them to stop you mid-answer.\n";
     }
 
+    /**
+     * 🖥️ (17 Dec) Live inside another Jarvis screen (PCB, the cameras, studios, the video editor…): that screen's own jobs.
+     * waits: Gemini waits for its answer before talking on.
+     */
+    static JSONObject screenFn(String title, boolean waits) throws Exception {
+        JSONObject f = fn("this_screen", "The Jarvis screen he is on now (" + title + "): its own jobs. Call it with his words exactly, "
+                        + "in Telugu as he said them, when they are about this screen: what is on it, its parts or buttons, adding, changing, "
+                        + "checking, reading or explaining something on it, its next step, or his yes / no to something the screen asked. "
+                        + "It returns 'say' (tell him that, word for word, in short Telugu), or handled=false (then answer or use your other tools "
+                        + "as usual), or a note that the screen is still working (its words will come as a SCREEN: message).",
+                props(new String[][]{{"words", "string", "His words exactly as he said them"}}), "words");
+        if (waits) f.put("behavior", "BLOCKING");
+        return f;
+    }
+
+    /** The lines added to Live's instructions while it runs inside another screen. */
+    static String screenRules(String title, String about, boolean brainMode) {
+        return "\n# This screen\n- He is now on the '" + title + "' screen of the Jarvis app" + (about == null || about.isEmpty() ? "" : " (" + about + ")") + ". "
+                + (brainMode ? "Jarvis's brain (jarvis_brain) hands his words to this screen first when they are for it." :
+                "When his words are about this screen, call this_screen first with his words exactly, then say its answer.") + "\n"
+                + "- A message that starts with 'SCREEN:' is this screen's own words for him (not his words): say them to him in Telugu, word for word, "
+                + "nothing added" + (brainMode ? " (call jarvis_brain with it as always; it gives them back to say)." : ", and call no tool for it.") + "\n";
+    }
+
     private static JSONObject fn(String name, String description, JSONObject params, String... required) throws Exception {
         JSONObject f = new JSONObject().put("name", name).put("description", description);
         if (params != null) {
