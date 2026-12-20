@@ -1160,13 +1160,15 @@ public class SettingsActivity extends Activity {
         final TextView quietInfo = Ui.text(this, "", 14, Ui.MUTED);
         quietInfo.setPadding(0, Ui.dp(this, 6), 0, 0);
         box.addView(quietInfo);
-        Runnable showQuiet = () -> {
-            java.util.List<String> q = LaterMessages.quietNames(this);
-            quietInfo.setText(q.isEmpty() ? "🔕 కార్డ్‌లో చెప్పని చాట్‌లు: ఏవీ లేవు (📬 లిస్ట్‌లో ఒక చాట్ పక్కన 🔕 నొక్కితే ఇక్కడ వస్తుంది)"
-                    : "🔕 కార్డ్‌లో చెప్పని చాట్‌లు (నేరుగా 📬 లోకి): " + String.join(", ", q));
+        final Runnable[] showQuiet = new Runnable[1]; // 🔕 (Anil, 20 Dec): the do-not-read list (the old 📬 🔕 chats moved into it)
+        showQuiet[0] = () -> {
+            java.util.List<String> q = DoNotRead.lines(this);
+            quietInfo.setText(q.isEmpty() ? "🔕 చదవకూడని వాళ్ళు: ఎవరూ లేరు (\"Jarvis, రవి మెసేజ్‌లు, కాల్స్ చదవకు\" అనండి, లేదా కింది బటన్)"
+                    : "🔕 చదవకూడని వాళ్ళు (" + q.size() + "): " + String.join(" · ", q)
+                    + "\nవీళ్ళ మెసేజ్‌లు చదవను (📬 లో కూడా పెట్టను). కాల్ వస్తే ఫోన్ మామూలుగా మోగుతుంది, పేరు చెప్పను; 5 నిమిషాల్లో 3 సార్లు చేస్తే మాత్రం ఒక్కసారి చెబుతాను.");
         };
-        showQuiet.run();
-        button("🔔 అన్ని చాట్‌లు మళ్ళీ కార్డ్‌లో చెప్పు", v -> { LaterMessages.clearQuiet(this); showQuiet.run(); });
+        showQuiet[0].run();
+        button("🔕 చదవకూడని లిస్ట్: చూడు · ➕ కలుపు · 🗑 తీసేయి", v -> dnrDialog(showQuiet[0]));
         TextView tl = Ui.text(this, "⌨️ మీరు టైప్ చేస్తున్నప్పుడు మెసేజ్ వస్తే:", 15, Ui.TEXT);
         tl.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 2));
         box.addView(tl);
@@ -1207,6 +1209,32 @@ public class SettingsActivity extends Activity {
             box.addView(cn);
         }
         readNews = toggle("📰 Way2News వార్త వచ్చిన వెంటనే చదివి వినిపించు", prefs.readNews());
+        final TextView newsPauseBtn = button("", null); // ⏸️ (Anil, 20 Dec): quiet for a while, back by itself
+        final Runnable newsPauseText = () -> newsPauseBtn.setText(NewsPause.paused(this)
+                ? "▶️ వార్తలు ఇప్పుడే మళ్ళీ చదువు (" + NewsPause.clock(NewsPause.until(this)) + " వరకు ఆపి ఉంది)"
+                : "⏸️ వార్తలు కాసేపు ఆపు (30 ని. · గంట · 2 · 4 గంటలు · ఈరోజు · ఒక సమయం వరకు)");
+        newsPauseText.run();
+        newsPauseBtn.setOnClickListener(v -> {
+            if (NewsPause.paused(this)) { NewsPause.resume(this); newsPauseText.run(); return; }
+            String[] ch = {"30 నిమిషాలు", "1 గంట", "2 గంటలు", "4 గంటలు", "ఈరోజు అంతా", "🕘 ఒక సమయం వరకు…"};
+            new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("⏸️ వార్తలు ఎంత సేపు ఆపాలి?")
+                    .setItems(ch, (d, w) -> {
+                        if (w == 5) {
+                            java.util.Calendar k = java.util.Calendar.getInstance();
+                            new android.app.TimePickerDialog(this, android.R.style.Theme_Material_Dialog_Alert, (tp, h, m) -> {
+                                NewsPause.pauseUntil(this, h + ":" + String.format(Locale.ROOT, "%02d", m));
+                                newsPauseText.run();
+                            }, (k.get(java.util.Calendar.HOUR_OF_DAY) + 1) % 24, 0, false).show();
+                            return;
+                        }
+                        if (w == 4) NewsPause.pauseToday(this);
+                        else NewsPause.pause(this, w == 0 ? 30 : w == 1 ? 60 : w == 2 ? 120 : 240);
+                        newsPauseText.run();
+                    })
+                    .setNegativeButton("వద్దు", null).show();
+        });
+        note("మాటతో: \"వార్తలు గంట సేపు ఆపు\", \"రాత్రి 9 వరకు వార్తలు చదవకు\", \"వార్తలు మళ్ళీ చదువు\". ఆపిన సమయంలో వచ్చిన వార్తలు చదవను (దాచను కూడా).");
         newsPlaces = field("📍 లోకల్ వార్తల ప్రాంతాలు (కామాతో: రాష్ట్రాలు, జిల్లాలు, ఊర్లు)", prefs.newsPlaces(), false);
         newsPlaces.setHint("తెలంగాణ, ఆంధ్రప్రదేశ్, మీ జిల్లా, మీ ఊరు");
         newsAuto = toggle("📰 ఈ ప్రాంతాల కొత్త వార్తలు ఉదయం 8, మధ్యాహ్నం 1, సాయంత్రం 7 కి తనంతట తానే చదువు", prefs.newsAuto());
@@ -6750,6 +6778,78 @@ public class SettingsActivity extends Activity {
             b.append(all[i][0]).append(prefs.sp.getBoolean(all[i][1], true) ? " ✓" : " ఆఫ్");
         }
         return b.toString();
+    }
+
+    /** 🔕 the do-not-read list: a row = take it off (after a yes), ➕ = add a name / number / group. */
+    private void dnrDialog(Runnable after) {
+        java.util.List<String> l = DoNotRead.lines(this);
+        String[] rows = new String[l.size() + 1];
+        for (int i = 0; i < l.size(); i++) rows[i] = "🗑 " + l.get(i);
+        rows[l.size()] = "➕ కొత్తది కలపండి";
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("🔕 చదవకూడని వాళ్ళు (" + l.size() + ")")
+                .setItems(rows, (d, w) -> {
+                    if (w == l.size()) { dnrAdd(after); return; }
+                    new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                            .setMessage(l.get(w) + "\n\nలిస్ట్ నుంచి తీసేయనా? (తర్వాత మళ్ళీ చదువుతాను)")
+                            .setPositiveButton("తీసేయి", (d2, w2) -> { DoNotRead.removeAt(this, w); after.run(); })
+                            .setNegativeButton("వద్దు", null).show();
+                })
+                .setNegativeButton("మూసేయి", null).show();
+    }
+
+    private void dnrAdd(Runnable after) {
+        EditText in = new EditText(this);
+        in.setHint("పేరు, నంబర్ లేదా గ్రూప్ పేరు");
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("➕ ఎవరిని చదవకూడదు?")
+                .setView(in)
+                .setPositiveButton("తర్వాత", (d, w) -> {
+                    String q = in.getText().toString().trim();
+                    if (q.isEmpty()) return;
+                    String[] kinds = {"👤 మెసేజ్‌లు + కాల్స్", "💬 మెసేజ్‌లు మాత్రమే", "📞 కాల్స్ మాత్రమే", "👥 ఇది WhatsApp గ్రూప్ (మెసేజ్‌లు)"};
+                    new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle(q)
+                            .setItems(kinds, (d2, k) -> {
+                                boolean group = k == 3, msg = k != 2, call = k == 0 || k == 2;
+                                if (group) { dnrSave(q, new java.util.ArrayList<>(), DoNotRead.GROUP, true, false, after); return; }
+                                if (q.replaceAll("[\\s\\-()+]", "").matches("\\d{7,15}")) {
+                                    java.util.List<String> nums = new java.util.ArrayList<>();
+                                    nums.add(q);
+                                    String saved = CallHistory.nameFor(this, q);
+                                    dnrSave(saved.isEmpty() ? q : saved, nums, DoNotRead.PERSON, msg, call, after);
+                                    return;
+                                }
+                                java.util.List<String[]> cs = DoNotRead.contacts(this, q);
+                                java.util.List<String> names = new java.util.ArrayList<>();
+                                for (String[] r : cs) if (!names.contains(r[0])) names.add(r[0]);
+                                boolean exact = !cs.isEmpty() && DoNotRead.norm(cs.get(0)[0]).equals(DoNotRead.norm(q));
+                                if (names.isEmpty() || exact || names.size() == 1) {
+                                    String pick = names.isEmpty() ? q : cs.get(0)[0];
+                                    dnrSave(pick, numbersOf(cs, pick), DoNotRead.PERSON, msg, call, after);
+                                    return;
+                                }
+                                new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                                        .setTitle("ఎవరు?")
+                                        .setItems(names.toArray(new String[0]), (d3, n) ->
+                                                dnrSave(names.get(n), numbersOf(cs, names.get(n)), DoNotRead.PERSON, msg, call, after))
+                                        .setNegativeButton("వద్దు", null).show();
+                            })
+                            .setNegativeButton("వద్దు", null).show();
+                })
+                .setNegativeButton("వద్దు", null).show();
+    }
+
+    private static java.util.List<String> numbersOf(java.util.List<String[]> cs, String name) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String[] r : cs) if (r[0].equals(name)) out.add(r[1]);
+        return out;
+    }
+
+    private void dnrSave(String name, java.util.List<String> nums, String kind, boolean msg, boolean call, Runnable after) {
+        DoNotRead.Entry e = DoNotRead.add(this, name, nums, kind, msg, call);
+        Toast.makeText(this, "🔕 " + e.line(), Toast.LENGTH_LONG).show();
+        after.run();
     }
 
     private TextView button(String label, View.OnClickListener l) {

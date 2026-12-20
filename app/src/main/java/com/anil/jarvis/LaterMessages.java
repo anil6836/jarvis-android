@@ -427,6 +427,16 @@ final class LaterMessages {
         return out;
     }
 
+    /** The old 🔕 chats' names only (DoNotRead takes them over once). */
+    static List<String> quietFroms(Context c) {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(sp(c).getString("quiet", "[]"));
+            for (int i = 0; i < a.length(); i++) { String f = a.getJSONObject(i).optString("from"); if (!f.isEmpty() && !out.contains(f)) out.add(f); }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
     static void clearQuiet(Context c) { sp(c).edit().putString("quiet", "[]").apply(); }
 
     // ---------------------------------------------------------------- ⏰ one gentle reminder

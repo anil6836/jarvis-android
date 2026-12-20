@@ -731,6 +731,21 @@ final class Tools {
                         + "they are kept and he is asked 'చదవమంటారా?' after it. Calls, SOS and Amma's alerts come as usual. 'సినిమా మోడ్ ఆఫ్' = off now "
                         + "(the kept ones are asked then). (A video playing on the phone itself is already kept by itself: no need for this.)",
                 schema(new String[][]{{"on", "boolean", "true = on, false = off"}, {"hours", "number", "Optional: how many hours (default 3)"}}, "on")));
+        DEFS.add(new Def("do_not_read",
+                "🔕 His do-not-read list: people, numbers and WhatsApp groups whose messages and / or calls Jarvis never says aloud "
+                        + "(their messages are left alone, not kept in 📬; their calls ring with his ringtone, no name said; the same person 3 times in 5 minutes "
+                        + "→ one line 'అర్జెంట్ కావచ్చు'). add: who = a contact name, a number, a group name (group=true), or 'last' = the sender of the last message; "
+                        + "what = both (default), messages or calls. Call add first WITHOUT confirmed: it returns what it found; read it back in one short line and ask; "
+                        + "call again with confirmed=true only after he says yes. remove: who. list: who is on it.",
+                schema(new String[][]{{"action", "string", "add, remove or list"}, {"who", "string", "Name, number, group name, or 'last'"},
+                        {"what", "string", "both (default), messages or calls"}, {"group", "boolean", "true when who is a WhatsApp group"},
+                        {"confirmed", "boolean", "true only after he said yes to the read-back"}}, "action")));
+        DEFS.add(new Def("news_pause",
+                "⏸️ Way2News headlines (and the 8 / 1 / 7 o'clock local news) not read aloud for a while, then back by themselves: pause with minutes "
+                        + "('గంట' = 60), or until = 'HH:mm' (24h) for a clock time, or today=true for the rest of today; resume = read again now; "
+                        + "off = never read them (the ⚙️ switch off), on = read them again (switch on); status.",
+                schema(new String[][]{{"action", "string", "pause, resume, off, on or status"}, {"minutes", "integer", "For pause: how many minutes"},
+                        {"until", "string", "For pause: a clock time 'HH:mm' (24h)"}, {"today", "boolean", "For pause: the rest of today"}}, "action")));
         DEFS.add(new Def("find_phone",
                 "Anil cannot find his phone ('ఎక్కడున్నావ్?', 'where are you'): ring loudly and blink the flashlight (action ring, the default). "
                         + "From another phone he can send his secret code by SMS or WhatsApp and this phone rings even on silent: "
@@ -1408,6 +1423,8 @@ final class Tools {
             case "food_app": return "వెతుకుతున్నాను…";
             case "night_mode": return "నైట్ మోడ్…";
             case "cinema_mode": return "🎬 సినిమా మోడ్…";
+            case "do_not_read": return "🔕 చదవకూడని లిస్ట్…";
+            case "news_pause": return "⏸️ వార్తలు…";
             case "find_phone": return "ఇక్కడే ఉన్నాను!";
             case "add_expense": return "ఖర్చు రాస్తున్నాను…";
             case "bike_range": return "రేంజ్ లెక్కపెడుతున్నాను…";
@@ -1681,6 +1698,8 @@ final class Tools {
                 case "driving_mode": return drivingMode(a.optBoolean("on", true), a.optString("destination", ""));
                 case "night_mode": return nightMode(a.optBoolean("on", true), a.optString("alarm", ""));
                 case "cinema_mode": return cinemaMode(a.optBoolean("on", true), a.optDouble("hours", 0));
+                case "do_not_read": return doNotRead(a);
+                case "news_pause": return newsPause(a);
                 case "find_phone": return findPhone(a);
                 case "add_expense": return addExpense(a.optDouble("amount", 0), a.optString("what", ""), a.optString("shop", ""),
                         a.optString("category", ""), a.optString("date", ""));
@@ -4717,6 +4736,94 @@ final class Tools {
         return ok().put("cinema_mode", true).put("until", until)
                 .put("note", "Tell him in one or two short sentences: until " + until + " news and messages are not read aloud; they are kept and he is "
                         + "asked after it; calls, SOS and Amma's alerts come as usual; 'సినిమా మోడ్ ఆఫ్' ends it sooner.").toString();
+    }
+
+    /** 🔕 the do-not-read list (Anil, 20 Dec). */
+    private String doNotRead(JSONObject a) throws Exception {
+        String action = a.optString("action", "list").trim().toLowerCase(Locale.ROOT);
+        String who = a.optString("who", "").trim();
+        if (action.equals("list")) {
+            List<String> l = DoNotRead.lines(act());
+            return ok().put("count", l.size()).put("list", new JSONArray(l))
+                    .put("note", l.isEmpty() ? "Tell him: చదవకూడని లిస్ట్‌లో ఎవరూ లేరు." : "Tell him who is on it in one or two short lines (names; never whole numbers).").toString();
+        }
+        if (who.isEmpty()) return err("who_missing", "Ask him whom: a name, a number or a group.");
+        if (action.equals("remove")) {
+            List<String> gone = DoNotRead.remove(act(), who.equalsIgnoreCase("last") ? NotifyListener.lastFrom : who);
+            if (gone.isEmpty()) return err("not_on_list", "'" + who + "' is not on the do-not-read list. Tell him so; list shows who is.");
+            return ok().put("removed", new JSONArray(gone)).put("note", "Tell him in one line: సరే, మళ్ళీ చదువుతాను.").toString();
+        }
+        if (!action.equals("add")) return err("bad_action", "Use add, remove or list.");
+        String what = a.optString("what", "both").trim().toLowerCase(Locale.ROOT);
+        boolean msg = !what.startsWith("call"), call = !what.startsWith("mess") && !what.startsWith("msg") && !what.startsWith("chat");
+        boolean group = a.optBoolean("group", false);
+        String name = who;
+        if (who.equalsIgnoreCase("last")) {
+            if (NotifyListener.lastFrom.isEmpty()) return err("no_last", "No message came lately. Ask him whose (a name, number or group).");
+            name = NotifyListener.lastFrom;
+            group = NotifyListener.lastGroup;
+        }
+        List<String> nums = new ArrayList<>();
+        if (group) { msg = true; call = false; }
+        else if (looksLikeNumber(name)) {
+            nums.add(name);
+            String saved = CallHistory.nameFor(act(), name);
+            if (!saved.isEmpty()) { for (String[] r : DoNotRead.contacts(act(), saved)) if (r[0].equals(saved)) nums.add(r[1]); name = saved; }
+        } else {
+            List<String[]> cs = DoNotRead.contacts(act(), name);
+            java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+            for (String[] r : cs) names.add(r[0]);
+            boolean exact = !cs.isEmpty() && DoNotRead.norm(cs.get(0)[0]).equals(DoNotRead.norm(name));
+            if (!exact && names.size() > 1) return err("which_one", "Several saved contacts match: " + String.join(", ", names) + ". Ask him which one.");
+            if (!cs.isEmpty()) { String pick = cs.get(0)[0]; for (String[] r : cs) if (r[0].equals(pick)) nums.add(r[1]); name = pick; }
+        }
+        String shown = name + (nums.isEmpty() ? "" : " (…" + DoNotRead.last4(nums.get(0)) + ")") + (group ? " గ్రూప్" : "");
+        String whatTe = msg && call ? "మెసేజ్‌లు, కాల్స్" : msg ? "మెసేజ్‌లు" : "కాల్స్";
+        if (!a.optBoolean("confirmed", false)) {
+            return ok().put("found", shown).put("what", whatTe).put("saved_contact", !nums.isEmpty() && !looksLikeNumber(name))
+                    .put("note", "NOT added yet. Ask him in one short line: \"" + shown + " " + whatTe + " ఇక చదవకుండా లిస్ట్‌లో పెట్టనా?\" "
+                            + (nums.isEmpty() && !group ? "(Not a saved contact: it will match this name as the app shows it.) " : "")
+                            + "Only after his yes, call do_not_read again with action=add, confirmed=true and the same who / what / group.").toString();
+        }
+        DoNotRead.Entry e = DoNotRead.add(act(), name, nums, group ? DoNotRead.GROUP : DoNotRead.PERSON, msg, call);
+        return ok().put("added", e.line()).put("note", "Tell him in one or two short lines: సరే, " + shown + " " + whatTe + " ఇక చదవను"
+                + (call ? "; కాల్ వస్తే ఫోన్ మామూలుగా మోగుతుంది, పేరు చెప్పను, 5 నిమిషాల్లో 3 సార్లు చేస్తే మాత్రం ఒక్కసారి చెబుతాను" : "")
+                + ". 'మళ్ళీ చదువు' అంటే తీసేస్తాను.").toString();
+    }
+
+    /** ⏸️ Way2News paused for a while (Anil, 20 Dec). */
+    private String newsPause(JSONObject a) throws Exception {
+        String action = a.optString("action", "pause").trim().toLowerCase(Locale.ROOT);
+        Context c = act();
+        switch (action) {
+            case "resume":
+                NewsPause.resume(c);
+                return ok().put("note", prefs.readNews() ? "Tell him: సరే, వార్తలు మళ్ళీ చదువుతాను."
+                        : "Tell him: పాజ్ తీసేశాను, కానీ ⚙️ లో Way2News చదవడం ఆఫ్‌లో ఉంది. 'Way2News మళ్ళీ మొదలుపెట్టు' అంటే ఆన్ చేస్తాను.").toString();
+            case "off":
+                prefs.sp.edit().putBoolean("read_news", false).apply();
+                NewsPause.resume(c);
+                return ok().put("note", "Tell him: సరే, ఇక Way2News వార్తలు చదవను. 'Way2News మళ్ళీ మొదలుపెట్టు' అంటే మళ్ళీ.").toString();
+            case "on":
+                prefs.sp.edit().putBoolean("read_news", true).apply();
+                NewsPause.resume(c);
+                return ok().put("note", "Tell him: సరే, Way2News వార్తలు మళ్ళీ వచ్చిన వెంటనే చదువుతాను.").toString();
+            case "status":
+                return ok().put("reading_on", prefs.readNews()).put("paused_until", NewsPause.paused(c) ? NewsPause.clock(NewsPause.until(c)) : "")
+                        .put("note", "Tell him in one line whether news is read now, or until when it is paused.").toString();
+            case "pause":
+                long end;
+                String until = a.optString("until", "").trim();
+                if (!until.isEmpty()) {
+                    end = NewsPause.pauseUntil(c, until);
+                    if (end < 0) return err("bad_time", "Use until as HH:mm (24h), e.g. 21:00.");
+                } else if (a.optBoolean("today", false)) end = NewsPause.pauseToday(c);
+                else end = NewsPause.pause(c, a.optInt("minutes", 60) <= 0 ? 60 : a.optInt("minutes", 60));
+                return ok().put("until", NewsPause.clock(end)).put("note", "Tell him in one line: సరే, " + NewsPause.clock(end)
+                        + " వరకు వార్తలు చదవను, తర్వాత తనే మొదలవుతాయి.").toString();
+            default:
+                return err("bad_action", "Use pause, resume, off, on or status.");
+        }
     }
 
     private String findPhone(JSONObject a) throws Exception {

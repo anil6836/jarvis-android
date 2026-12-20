@@ -115,7 +115,7 @@ final class LocalNews {
             voice.append(o.optString("place")).append(": ").append(o.optString("headline")).append(". ");
         }
         notify(c, "📰 మీ ప్రాంతాల వార్తలు (" + fresh.size() + ")", text.toString());
-        if (!quiet) Announcer.say(c, voice.toString());
+        if (!quiet && !NewsPause.paused(c)) Announcer.say(c, voice.toString()); // (⏸️ news paused: the note only)
     }
 
     private static void notify(Context c, String title, String text) {

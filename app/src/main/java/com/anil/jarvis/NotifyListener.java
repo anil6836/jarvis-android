@@ -60,6 +60,9 @@ public class NotifyListener extends NotificationListenerService {
     static volatile boolean connected;
     /** What Jarvis did with the newest chat message (for the check in Settings). */
     static volatile String lastMessageNote = "";
+    /** The last chat a message came from (that Jarvis was to tell): "who=last" in do_not_read. */
+    static volatile String lastFrom = "";
+    static volatile boolean lastGroup;
 
     /**
      * Opening Jarvis: if notification access is given but Android isn't sending the notifications
@@ -354,6 +357,7 @@ public class NotifyListener extends NotificationListenerService {
         if (!newsApp(sbn.getPackageName(), app)) return;
         Prefs p = new Prefs(this);
         if (!p.readNews()) return;
+        if (NewsPause.paused(this)) return; // ⏸️ (Anil, 20 Dec): quiet until the time he set, skipped
         long now = System.currentTimeMillis();
         if (now - sbn.getPostTime() > 120000) return; // old ones shown again after a reboot
         if (p.night() || MainActivity.busyTalking() || CallControl.busyWithCall()) return;
@@ -426,6 +430,8 @@ public class NotifyListener extends NotificationListenerService {
         if (System.currentTimeMillis() - sbn.getPostTime() > 60000) return; // old ones shown again after a reboot or reconnect
         MsgApps.seen(this, sbn.getPackageName()); // (a new messaging app gets its own switch in Settings)
         if (MsgApps.off(this, sbn.getPackageName())) { note(app, from, "చదవలేదు: ⚙️ → మెసేజ్‌లు లో " + app + " ఆఫ్‌లో ఉంది"); return; } // 💬 his switch for this app
+        boolean grp0 = x.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false);
+        if (DoNotRead.messages(this, from, grp0)) { note(app, from, "🔕 చదవకూడని లిస్ట్‌లో ఉంది: చెప్పలేదు, 📬 లో కూడా పెట్టలేదు"); return; } // (Anil, 20 Dec)
         Life.endNightIfMorning(this); // a night mode left on from last night ends in the morning
         Prefs p = new Prefs(this);
         boolean driving = p.driving();
@@ -444,6 +450,12 @@ public class NotifyListener extends NotificationListenerService {
         }
         List<String> fresh = newMessages(sbn, x, text, group);
         if (fresh.isEmpty()) return; // the same messages posted again, or his own reply
+        if (group) { // 🔕 a muted person's lines inside a group
+            int before = fresh.size();
+            fresh = new java.util.ArrayList<>(fresh);
+            fresh.removeIf(l -> { java.util.regex.Matcher sm = SENDER.matcher(l); return sm.find() && DoNotRead.sender(this, l.substring(0, sm.end()).replaceAll(":\\s*$", "").trim()); });
+            if (fresh.isEmpty()) { note(app, from, "🔕 గ్రూప్‌లో చదవకూడని లిస్ట్‌లోని వాళ్ళ మెసేజ్ (" + before + "): చెప్పలేదు"); return; }
+        }
         if (group && !driving && !"all".equals(groupMode)) { // "నా పేరు ఉంటేనే": only the messages that name him
             fresh = naming(fresh, p.myNames());
             if (fresh.isEmpty()) { note(app, from, "గ్రూప్ మెసేజ్: మీ పేరు లేదు, చెప్పలేదు (సెట్టింగ్స్ → కాల్స్, ఉదయం బ్రీఫింగ్ → గ్రూప్ మెసేజ్‌లు)"); return; }
@@ -454,6 +466,8 @@ public class NotifyListener extends NotificationListenerService {
             Item it = items.get(sbn.getKey());
             if (it != null) { id = it.id; canReply = it.reply != null; }
         }
+        lastFrom = from == null ? "" : from;
+        lastGroup = group;
         if (LaterMessages.quiet(this, sbn.getPackageName(), from)) { // 🔕 he said this chat never as a card: straight to 📬, nothing said
             String media = fresh.size() == 1 && sbn.getPackageName().startsWith("com.whatsapp") ? mediaKind(withoutSender(fresh.get(0))) : null;
             LaterMessages.add(this, app, from, sbn.getPackageName(), sbn.getKey(), id, fresh, group, media, sbn.getPostTime());

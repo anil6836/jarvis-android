@@ -143,6 +143,14 @@ final class CallCare {
         if (!again && !rk.isEmpty()) again = calledJustNow(c, who, number);
         repeat = again;
         vip = !who.isEmpty() && CallWords.vip(who, p.sp.getString("call_vip", ""));
+        if (DoNotRead.calls(c, who, number)) { // 🔕 (Anil, 20 Dec): his ringtone only; "A": the 3rd ring within 5 minutes → one line
+            String shown = who.isEmpty() ? (number.isEmpty() ? "తెలియని నంబర్" : "నంబర్ …" + CallWords.lastFour(number)) : who;
+            if (DoNotRead.urgent(DoNotRead.ringKey(who, number), now) && !inCall(c)) {
+                sayOverRing(c, p.name() + ", " + shown + " 5 నిమిషాల్లో " + DoNotRead.URGENT_TIMES + " సార్లు కాల్ చేశారు, అర్జెంట్ కావచ్చు.");
+                log(c, "🔕 చదవకూడని లిస్ట్: కానీ 5 నిమిషాల్లో 3వ సారి → ఒక్కసారి చెప్పాను");
+            } else log(c, "🔕 చదవకూడని లిస్ట్‌లో ఉన్నారు: పేరు చెప్పలేదు (ఫోన్ మామూలుగా మోగుతోంది)");
+            return;
+        }
 
         // 🔎 an unsaved number with the Truecaller app on the phone: its pop-up's name, looked for a few seconds before saying
         if (phone && unknown && !number.isEmpty() && p.announceCalls() && TrueName.on(c) && JarvisAccessibility.enabled() && TrueName.installed(c)) {
@@ -884,6 +892,7 @@ final class CallCare {
             long told = CallHistory.toldAt(c);
             List<CallHistory.Group> g = CallHistory.unseen(c, told);
             g.addAll(CallHistory.appMissed(c, told));
+            g.removeIf(x -> DoNotRead.calls(c, x.who, x.number)); // 🔕 not said (he can still ask "మిస్డ్ కాల్స్")
             if (g.isEmpty()) return;
             CallHistory.markTold(c, System.currentTimeMillis());
             int total = CallHistory.total(g);

@@ -33,7 +33,8 @@ import java.util.List;
  * (⭐ his important people, 👥 a group, "@మీ పేరు" when a group named him, 🔕), the app, how long ago, how many, a voice
  * note / photo / video, and its last line. A tap on a row: Jarvis reads that chat on the top card (a voice note played,
  * a photo described) and asks about a reply (sent only on his word; if its notification is gone, he offers to open the
- * app). Swipe a row aside or 🗑: it goes. 🔕 on a row: that chat never comes as a card again, straight here (🔔 undoes).
+ * app). Swipe a row aside or 🗑: it goes. 🔕 on a row: that chat goes in the 🔕 do-not-read list (DoNotRead: never read,
+ * never kept here; 🔔 undoes).
  * "🔊 అన్నీ చదువు" reads all of them, the important ones first, after a one-line overview. Also a quiet note in the
  * notification shade while anything waits here, and one gentle "చదవమంటారా?" when they wait an hour and he is free.
  */
@@ -251,7 +252,8 @@ final class LaterBox {
         LinearLayout mid = new LinearLayout(svc);
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setPadding(dp(10), 0, dp(6), 0);
-        boolean quiet = LaterMessages.quiet(svc, pkg, from);
+        final boolean group = e.optBoolean("group");
+        boolean quiet = DoNotRead.messages(svc, from, group);
         String name = (e.optBoolean("vip") ? "⭐ " : "") + from + (e.optBoolean("group") ? " 👥" : "") + (quiet ? " 🔕" : "");
         mid.addView(text(name, 14.5f, 0xFFF2F7FF, true));
         long ago = (System.currentTimeMillis() - e.optLong("t")) / 60_000;
@@ -271,8 +273,9 @@ final class LaterBox {
         r.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
 
         r.addView(chip(quiet ? "🔔" : "🔕", () -> {
-            LaterMessages.setQuiet(svc, pkg, from, app, !quiet);
-            TopCard.toast(svc, quiet ? "🔔 " + from + ": మళ్ళీ కార్డ్‌లో చెబుతాను" : "🔕 " + from + ": ఇక కార్డ్ రాదు, నేరుగా 📬 లోకి");
+            if (quiet) DoNotRead.remove(svc, from);
+            else DoNotRead.add(svc, from, null, group ? DoNotRead.GROUP : DoNotRead.CHAT, true, false);
+            TopCard.toast(svc, quiet ? "🔔 " + from + ": మళ్ళీ చదువుతాను" : "🔕 " + from + ": ఇక చదవను (చదవకూడని లిస్ట్‌లో పెట్టాను)");
             refresh();
         }));
         r.addView(chip("🗑", () -> { drop(e); refresh(); }));
