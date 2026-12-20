@@ -67,6 +67,8 @@ final class MindDiary {
     // ---------------------------------------------------------------- the daily roll-up
 
     /** The roll-ups of the last days (oldest first), made the first time each day is asked for. */
+    static final int ROLL_V = 2;
+
     static synchronized List<JSONObject> days(Context c, int n) {
         List<JSONObject> out = new ArrayList<>();
         try {
@@ -78,7 +80,7 @@ final class MindDiary {
             for (int k = n; k >= 1; k--) {
                 LocalDate d = today.minusDays(k);
                 JSONObject o = by.optJSONObject(d.toString());
-                if (o == null) { o = rollup(c, d); by.put(d.toString(), o); changed = true; }
+                if (o == null || o.optInt("v") < ROLL_V) { o = rollup(c, d); by.put(d.toString(), o); changed = true; } // (v2: sleep with short glances joined)
                 out.add(o);
             }
             if (changed) {
@@ -94,7 +96,7 @@ final class MindDiary {
     }
 
     private static JSONObject rollup(Context c, LocalDate d) throws Exception {
-        JSONObject o = new JSONObject().put("d", d.toString()).put("wd", d.getDayOfWeek().getValue());
+        JSONObject o = new JSONObject().put("v", ROLL_V).put("d", d.toString()).put("wd", d.getDayOfWeek().getValue());
         ZoneId z = ZoneId.systemDefault();
         long start = d.atStartOfDay(z).toInstant().toEpochMilli(), end = start + 86_400_000L;
         List<long[]> ev = screenEvents(c, start - 6 * 3_600_000L, end); // (from 6 pm the evening before: the night's sleep)
@@ -144,15 +146,22 @@ final class MindDiary {
 
     // ---------------------------------------------------------------- pure (desk-tested)
 
-    /** The longest screen-off stretch from 9 pm before the day to noon of the day, in hours (0 when unknown). */
+    /** The night's sleep from 9 pm before the day to noon of the day, in hours (0 when unknown): the biggest run of screen-off time, short glances joined. */
+    static final long WAKE_MS = 10 * 60_000L;
+
     static double sleepHours(List<long[]> ev, long dayStart) {
-        long from = dayStart - 3 * 3_600_000L, to = dayStart + 12 * 3_600_000L, best = 0;
+        long from = dayStart - 3 * 3_600_000L, to = dayStart + 12 * 3_600_000L, best = 0, block = 0, lastEnd = -1;
         long offAt = -1;
         for (long[] e : ev) {
             if (e[1] == 0) { if (offAt < 0) offAt = e[0]; }
             else if (offAt >= 0) {
                 long a = Math.max(offAt, from), b = Math.min(e[0], to);
-                if (b > a) best = Math.max(best, b - a);
+                if (b > a) {
+                    // (Anil, 20 Dec: 3.1 h looked too short) a glance under 10 min (time, a notification) does not end the night; its minutes are not counted
+                    block = lastEnd >= 0 && a - lastEnd < WAKE_MS ? block + (b - a) : b - a;
+                    lastEnd = b;
+                    best = Math.max(best, block);
+                }
                 offAt = -1;
             }
         }

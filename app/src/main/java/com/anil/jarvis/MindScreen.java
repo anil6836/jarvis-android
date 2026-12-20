@@ -36,8 +36,25 @@ final class MindScreen {
     private static volatile boolean polling;
     private static volatile long coachUntil;
     private static volatile String coachTask = "";
-    private static String lastHash = "", checkedHash = "";
+    private static String lastHash = "", checkedHash = "", coachedHash = "";
     private static long lastCheckAt, lastCoachAt;
+    private static int coachLooks;
+    static final long COACH_GAP_MS = 90_000L;
+    static final int COACH_MAX = 8;
+
+    /** Never looked at (pure): the notification panel / lock screen (other people's messages, OTP), home screens, call screens. (Anil, 20 Dec: the coach read systemui) */
+    static boolean skipPkg(String pkg) {
+        String p = pkg == null ? "" : pkg.toLowerCase(Locale.ROOT);
+        return p.isEmpty() || p.equals("com.android.systemui") || p.contains("launcher") || p.contains("incallui") || p.contains("keyguard")
+                || p.equals("com.android.server.telecom") || p.contains(".aodservice") || p.equals("android");
+    }
+
+    /** Private words on the screen (pure): the payment step, OTP / codes, passwords → never read or sent. */
+    static boolean privateScreen(String text) {
+        if (payPage(text)) return true;
+        String t = text == null ? "" : text.toLowerCase(Locale.ROOT);
+        return t.matches("(?s).*(one[- ]?time password|verification code|security code|passcode|password|enter (your |the )?(\\d[- ]digit )?pin|upi pin|atm pin|\\bm-?pin\\b|(set|confirm|new) pin|ఓటీపీ|పాస్‌వర్డ్|వెరిఫికేషన్ కోడ్).*");
+    }
 
     /** Booking / travel apps (S31). */
     static boolean bookingApp(String pkg) {
@@ -89,7 +106,7 @@ final class MindScreen {
             boolean book = Mind.on(c) && ((Mind.is(c, "booking") && bookingApp(pkg)) || ((Mind.is(c, "buy") || Mind.is(c, "fake")) && shopApp(pkg)));
             if (!book && !coach) { polling = false; if (coachUntil > 0 && now >= coachUntil) stopCoach(c); return; }
             String[] ft = JarvisAccessibility.frontText(3500);
-            if (ft != null && !ft[0].equals(c.getPackageName()) && !CarBox.payApp(ft[0], "") && !payPage(ft[1])) {
+            if (ft != null && !ft[0].equals(c.getPackageName()) && !skipPkg(ft[0]) && !CarBox.payApp(ft[0], "") && !privateScreen(ft[1])) {
                 String text = ft[1], hash = Integer.toHexString(text.replaceAll("\\d{1,2}:\\d{2}", "").hashCode());
                 boolean changed = !hash.equals(lastHash);
                 lastHash = hash;
@@ -102,8 +119,11 @@ final class MindScreen {
                         final String p0 = ft[0];
                         work.execute(() -> check(c, p0, text, shopApp(p0)));
                     }
-                } else if (coach && changed && now - lastCoachAt > 25_000) {
+                } else if (coach && !changed && !hash.equals(coachedHash) && now - lastCoachAt > COACH_GAP_MS && coachLooks < COACH_MAX) {
+                    // (a screen that stayed still one poll: he is reading / working, not scrolling; each look costs his AI)
                     lastCoachAt = now;
+                    coachedHash = hash;
+                    coachLooks++;
                     final String p0 = ft[0];
                     work.execute(() -> coach(c, p0, text));
                 }
@@ -182,6 +202,8 @@ final class MindScreen {
         coachTask = task == null ? "" : task.trim();
         lastCoachAt = 0;
         lastHash = "";
+        coachedHash = "";
+        coachLooks = 0;
         try {
             NotificationManager nm = c.getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel("jarvis_mind_screen", "Jarvis స్క్రీన్ చూడటం", NotificationManager.IMPORTANCE_LOW));
