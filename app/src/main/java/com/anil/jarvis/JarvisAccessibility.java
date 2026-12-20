@@ -47,6 +47,9 @@ public class JarvisAccessibility extends AccessibilityService {
 
     static boolean enabled() { return instance != null; }
 
+    /** The screen service itself (it may use the mic over another app), or null. */
+    static android.content.Context context() { return instance; }
+
     /** The running service (its overlay windows: the top card, the 📬 list), or null. */
     static JarvisAccessibility service() { return instance; }
 
@@ -1118,6 +1121,12 @@ public class JarvisAccessibility extends AccessibilityService {
             controlText.setEllipsize(android.text.TextUtils.TruncateAt.END);
             controlText.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.62f));
             bar.addView(controlText);
+            android.widget.TextView talk = new android.widget.TextView(this); // 🎙️ C (Anil, 21 Dec): tap and tell Jarvis a change while it works
+            talk.setText("  🎙️  ");
+            talk.setTextSize(13f);
+            talk.setGravity(android.view.Gravity.CENTER);
+            talk.setOnClickListener(v -> TaskEars.listenOnce(this, false));
+            bar.addView(talk, new android.widget.LinearLayout.LayoutParams(-2, -1));
             android.widget.TextView stop = new android.widget.TextView(this);
             stop.setText("  ⏹ ఆపు  ");
             stop.setTextColor(0xFFFF8A80);

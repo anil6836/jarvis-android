@@ -6623,6 +6623,7 @@ final class Tools {
         String confirmLabel;        // Jarvis asked "… చేయమంటారా?" before a send / post / delete / call button
         final java.util.concurrent.ConcurrentLinkedQueue<String> heard = new java.util.concurrent.ConcurrentLinkedQueue<>(); // 🎙️ his words while working
         volatile boolean running;   // its step loop is going right now
+        volatile long holdUntil;    // 🎙️ he is talking: Jarvis's hands wait until then (wall clock)
         volatile String lastHeard = ""; volatile long lastHeardAt;
     }
 
@@ -6637,6 +6638,20 @@ final class Tools {
         t.heard.add(a);
         JarvisAccessibility.updateControl("🎙️ విన్నాను: " + a);
         return true;
+    }
+
+    /** 🎙️ Jarvis is working an app right now (its steps are going, not waiting for his answer). */
+    static boolean taskBusy() { AppTask t = appTask; return t != null && t.running && !t.awaiting; }
+
+    /** 🎙️ He is talking: the task's next tap waits this long (0 = go on; at most 15 s). */
+    static void holdTask(long ms) {
+        AppTask t = appTask;
+        if (t != null) t.holdUntil = ms <= 0 ? 0 : System.currentTimeMillis() + Math.min(ms, 15_000);
+    }
+
+    private static void waitHold(AppTask t) throws InterruptedException {
+        long stopAt = System.currentTimeMillis() + 15_000;
+        while (appTask == t && System.currentTimeMillis() < t.holdUntil && System.currentTimeMillis() < stopAt) Thread.sleep(200);
     }
 
     /** 🎙️ He said stop (ఆపు) while Jarvis worked an app. */
@@ -7021,6 +7036,8 @@ final class Tools {
         t.heard.clear();
         boolean ears = liveHandoffSince == 0 && TaskEars.start(act()); // 🎙️ (a live talk hears him with its own mic)
         t.running = true;
+        boolean wakeForTask = !ears && liveHandoffSince == 0 && new Prefs(act()).wakeReady(); // 🎙️ C: "Jarvis" is heard while it works
+        if (wakeForTask) WakeService.resume(act());
         taskStartedAt = System.currentTimeMillis();
         try {
             return runAppTask(t);
@@ -7029,7 +7046,8 @@ final class Tools {
             throw e;
         } finally {
             t.running = false;
-            if (ears) TaskEars.stop(act());
+            TaskEars.stop(act()); // (its listening, or a one-time listen still open, ends with the task)
+            if (wakeForTask && MainActivity.inConversation) WakeService.pause(act()); // (the talk goes on: its mic, as before)
             JarvisAccessibility.hideControl();
             if (lit != null && lit.isHeld()) lit.release();
         }
@@ -7082,6 +7100,7 @@ final class Tools {
         long end = android.os.SystemClock.elapsedRealtime() + 240_000;
         int waits = 0;
         for (int step = 0; step < 40 && android.os.SystemClock.elapsedRealtime() < end && appTask == t; step++) {
+            waitHold(t); // 🎙️ he is talking: wait for his words before the next look
             boolean newWords = false;
             for (String w; (w = t.heard.poll()) != null; ) { // 🎙️ what he said while Jarvis worked: followed from this step
                 newWords = true;
@@ -7139,6 +7158,11 @@ final class Tools {
             String reply = Brain.oneShot(prefs, AGENT_SYSTEM, p.toString(), img, false);
             if (sc.shot != null) sc.shot.recycle();
             if (appTask != t) break; // ⏹ pressed while thinking: do nothing more
+            if (t.holdUntil > System.currentTimeMillis() || !t.heard.isEmpty()) { // 🎙️ he spoke while this step was thought out: not done
+                waitHold(t);
+                t.steps.add("(that step was not done: Anil spoke meanwhile; look at the screen again)");
+                continue;
+            }
             JSONObject a;
             try {
                 a = new JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1));

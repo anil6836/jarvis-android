@@ -49,7 +49,8 @@ public class WakeService extends Service {
      * "Jarvis" even if another screen's talk mark is still set); otherwise any Jarvis talk.
      */
     private static boolean micBusy() {
-        if (TaskEars.running()) return true; // 🎙️ Jarvis is working an app and listening to him meanwhile
+        if (TaskEars.running() || TaskEars.listening()) return true; // 🎙️ Jarvis is working an app and listening to him meanwhile
+        if (Tools.taskBusy() && !MainActivity.liveOn) return false; // 🎙️ C: working an app the usual way: "Jarvis" is heard (it listens into the task)
         if (JarvisCamera.open) return JarvisCamera.micInUse;
         return MainActivity.busyTalking() && !MainActivity.homeCallWhileSpeaking(); // (the home tablet: "Jarvis" over his voice)
     }
@@ -450,6 +451,7 @@ public class WakeService extends Service {
         wakeScreen();
         Vibrator v = getSystemService(Vibrator.class);
         if (v != null) v.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE));
+        if (Tools.taskBusy()) { TaskEars.listenOnce(this, true); return; } // 🎙️ C: Jarvis is working an app: hear him there, no panel over it
         if (JarvisCamera.open) { // the camera is open: it listens to him itself (never a panel over it)
             Runnable cam = cameraWake;
             if (cam != null) cam.run();
