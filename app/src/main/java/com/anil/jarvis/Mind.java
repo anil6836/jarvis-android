@@ -26,6 +26,7 @@ import java.util.concurrent.Executors;
 final class Mind {
     private Mind() {}
 
+    static final String EYES_PROVIDER = "mind_eyes_provider", EYES_MODEL = "mind_eyes_model";
     static final String ON = "mind_on", PROVIDER = "mind_provider", MODEL = "mind_model", CAP = "mind_cap", FREE = "mind_free",
             MAX = "mind_max", QFROM = "mind_quiet_from", QTO = "mind_quiet_to", PRIVATE = "mind_private", LEARN_UNTIL = "mind_learn_until",
             NODOUBLE = "mind_nodouble", SAVER = "mind_saver", PAUSE = "mind_pause_until";
@@ -165,6 +166,18 @@ final class Mind {
                 + (Usage.knownPrice(model) ? "" : " (ధర అంచనా)");
     }
 
+    /** 📋 👀 The list's cost line for one look (a screen's words or a picture: ~1.5–4K tokens in, a short answer) and a 15-minute screen session (8 looks). */
+    static String lookCostSaid(String model) {
+        double lo = Workshop.rupees(model, 1500, 0, 50), hi = Workshop.rupees(model, 4000, 0, 200);
+        return "ఒక చూపు " + Workshop.fine(new double[]{lo, hi}) + " · 🖥️ 15 ని. (8 చూపులు) " + Workshop.fine(new double[]{lo * 8, hi * 8})
+                + (Usage.knownPrice(model) ? "" : " (ధర అంచనా)");
+    }
+
+    /** The eyes' own model, if he chose one (else ""). */
+    static String eyesModel(Context c) {
+        return sp(c).getString(EYES_PROVIDER, "").trim().isEmpty() ? "" : sp(c).getString(EYES_MODEL, "").trim();
+    }
+
     /** On mobile data (a metered network). */
     static boolean metered(Context c) {
         try {
@@ -181,6 +194,7 @@ final class Mind {
         StringBuilder b = new StringBuilder("ఆన్ · ఈరోజు " + MindStore.tipsToday(c) + " సలహాలు · ఖర్చు ₹"
                 + String.format(Locale.ENGLISH, "%.1f", spentToday(c)) + " / ₹" + Math.round(cap(c)));
         if (model(c).isEmpty()) b.append("\n⚠️ ఆలోచన మెదడు మోడల్ ఇంకా ఎంచుకోలేదు: అది పెట్టే వరకు ఆలోచించను");
+        if (!model(c).isEmpty()) b.append("\n🧠 ఆలోచన: ").append(model(c)).append(" · 👀 కళ్ళు: ").append(eyesModel(c).isEmpty() ? "అదే మోడల్" : eyesModel(c));
         if (learning(c)) b.append("\n🐣 మొదటి వారం నేర్చుకునే మోడ్: తక్కువ మాటలు, కార్డులు మాత్రమే");
         if (paused(c)) b.append("\n⏸️ ").append(MindStore.clock(sp(c).getLong(PAUSE, 0))).append(" వరకు ఆగి ఉంది");
         String last = sp(c).getString("mind_last_err", "");
@@ -282,7 +296,7 @@ final class Mind {
             reply = Brain.oneShot(mp, system, ctx, null, web, 1400);
         } catch (Http.ApiError e) {
             err(app, "⚠️ ఆలోచించలేకపోయాను: " + e.getMessage());
-            MindStore.log(app, slot, ctx, "error: " + e.getMessage(), 0);
+            MindStore.log(app, slot + " · " + mp.model(), ctx, "error: " + e.getMessage(), 0);
             return "error";
         } catch (Exception e) {
             err(app, "⚠️ ఆలోచించలేకపోయాను: " + e.getClass().getSimpleName());
@@ -290,7 +304,7 @@ final class Mind {
         }
         double rs = Math.max(0, Usage.monthUsd(mp.provider()) - before) * Usage.INR;
         addSpent(app, rs);
-        MindStore.log(app, slot + (focus.isEmpty() ? "" : " · " + focus), ctx, reply, rs);
+        MindStore.log(app, slot + (focus.isEmpty() ? "" : " · " + focus) + " · " + mp.model(), ctx, reply, rs);
         sp(app).edit().remove("mind_last_err").apply();
         JSONObject j = MindStore.json(reply);
         JSONArray tips = j == null ? null : j.optJSONArray("tips");

@@ -43,7 +43,7 @@ final class MindCoach {
         if (!alive) return;
         try {
             Activity a = owner.screen();
-            if (a != null && !a.isFinishing() && owner.front() && Mind.on(app) && Mind.is(app, "coach") && Prefs.mind(app) != null
+            if (a != null && !a.isFinishing() && owner.front() && Mind.on(app) && Mind.is(app, "coach") && Prefs.eyes(app) != null
                     && !Mind.paused(app) && given < 6 && System.currentTimeMillis() - lastAt > 5 * 60_000L && Mind.spentToday(app) < Mind.cap(app)) {
                 snap(a);
             }
@@ -94,16 +94,16 @@ final class MindCoach {
 
     /** One picture to his thinking model; the tip or null (NONE / an error / the day's limit). Background thread. */
     static String tip(Context c, String system, String prompt, Bitmap pic, String what) {
-        Prefs mp = Prefs.mind(c);
+        Prefs mp = Prefs.eyes(c);
         if (mp == null || Mind.spentToday(c) >= Mind.cap(c)) return null;
         double before = Usage.monthUsd(mp.provider());
         String reply;
         try { reply = Brain.oneShot(mp, system, prompt, JarvisCamera.jpeg(pic, 960, 70), false, 400); }
-        catch (Exception e) { MindStore.log(c, what, prompt, "error: " + e.getMessage(), 0); return null; }
+        catch (Exception e) { MindStore.log(c, what + " · " + mp.model(), prompt, "error: " + e.getMessage(), 0); return null; }
         double rs = Math.max(0, Usage.monthUsd(mp.provider()) - before) * Usage.INR;
         Prefs p = new Prefs(c);
         p.sp.edit().putString("mind_spent_day", MindStore.today()).putFloat("mind_spent", (float) (Mind.spentToday(c) + rs)).apply();
-        MindStore.log(c, what, prompt + " (+ a picture)", reply, rs);
+        MindStore.log(c, what + " · " + mp.model(), prompt + " (+ a picture)", reply, rs);
         JSONObject j = MindStore.json(reply);
         String say = j == null ? "" : j.optString("say", "").trim();
         if (say.isEmpty() || say.equalsIgnoreCase("NONE")) return null;

@@ -559,7 +559,7 @@ public class JarvisCamera extends Activity implements VoiceIO.Listener, ScanActi
         }
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:నా )?పని చూడు|watch my work|నేను చేసేది చూడు").matcher(t);
         if (!m.find()) return false;
-        if (!Mind.on(this) || Prefs.mind(this) == null) { say("ముందు సెట్టింగ్స్ → 🧠 సొంత ఆలోచన ఆన్ చేసి, ఆలోచన మెదడు మోడల్ పెట్టండి."); return true; }
+        if (!Mind.on(this) || Prefs.eyes(this) == null) { say("ముందు సెట్టింగ్స్ → 🧠 సొంత ఆలోచన ఆన్ చేసి, ఆలోచన మెదడు మోడల్ పెట్టండి."); return true; }
         workTask = t.substring(m.end()).replaceAll("^[ ,:-]+", "").trim();
         workWatch = true;
         workUntil = System.currentTimeMillis() + 30 * 60_000L;

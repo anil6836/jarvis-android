@@ -44,6 +44,16 @@ final class Prefs {
         return p;
     }
 
+    /** 👀 (Anil, 20 Dec "A · కళ్ళకు వేరే చౌక మెదడు"): the model for the looks (screen coach, booking / shopping check, work / screen coaches); empty = the thinking brain. */
+    static Prefs eyes(Context c) {
+        Prefs p = new Prefs(c);
+        String pr = p.sp.getString("mind_eyes_provider", "").trim(), m = p.sp.getString("mind_eyes_model", "").trim();
+        if (pr.isEmpty() || m.isEmpty()) return mind(c);
+        p.overProvider = pr;
+        p.overModel = m;
+        return p;
+    }
+
     String name() { return sp.getString("name", "Anil"); }
     String provider() { return overProvider != null ? overProvider : sp.getString("provider", OPENAI); }
     boolean isOpenAi() { return OPENAI.equals(provider()); }

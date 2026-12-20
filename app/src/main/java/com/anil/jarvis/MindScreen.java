@@ -135,7 +135,7 @@ final class MindScreen {
     // ---------------------------------------------------------------- 🧾 the check before paying
 
     private static void check(Context c, String pkg, String screen, boolean shop) {
-        Prefs mp = Prefs.mind(c);
+        Prefs mp = Prefs.eyes(c);
         if (mp == null || Mind.spentToday(c) >= Mind.cap(c)) return;
         StringBuilder ctx = new StringBuilder("App: ").append(pkg).append("\nThe screen now (words only):\n").append(MindStore.cut(screen, 3000)).append("\n\n");
         try {
@@ -169,10 +169,10 @@ final class MindScreen {
         double before = Usage.monthUsd(mp.provider());
         String reply;
         try { reply = Brain.oneShot(mp, sys, ctx.toString(), null, false, 900); }
-        catch (Exception e) { MindStore.log(c, "booking check", ctx.toString(), "error: " + e.getMessage(), 0); return; }
+        catch (Exception e) { MindStore.log(c, "booking check · " + mp.model(), ctx.toString(), "error: " + e.getMessage(), 0); return; }
         double rs = Math.max(0, Usage.monthUsd(mp.provider()) - before) * Usage.INR;
         addSpend(c, rs);
-        MindStore.log(c, shop ? "shopping check" : "booking check", ctx.toString(), reply, rs);
+        MindStore.log(c, (shop ? "shopping check" : "booking check") + " · " + mp.model(), ctx.toString(), reply, rs);
         JSONObject j = MindStore.json(reply);
         if (j == null) return;
         JSONArray wrong = j.optJSONArray("wrong"), tips = j.optJSONArray("tips"), ok = j.optJSONArray("ok");
@@ -197,7 +197,7 @@ final class MindScreen {
     /** Starts the screen coach for 15 minutes (his tap / words). task: what he is doing, if he said. */
     static String startCoach(Context c, String task) {
         if (!JarvisAccessibility.enabled()) return "no_access";
-        if (Prefs.mind(c) == null) return "no_model";
+        if (Prefs.eyes(c) == null) return "no_model";
         coachUntil = System.currentTimeMillis() + 15 * 60_000L;
         coachTask = task == null ? "" : task.trim();
         lastCoachAt = 0;
@@ -225,7 +225,7 @@ final class MindScreen {
     static boolean coaching() { return System.currentTimeMillis() < coachUntil; }
 
     private static void coach(Context c, String pkg, String screen) {
-        Prefs mp = Prefs.mind(c);
+        Prefs mp = Prefs.eyes(c);
         if (mp == null || Mind.spentToday(c) >= Mind.cap(c)) return;
         String sys = "You are Jarvis looking at Anil's phone screen while he works" + (coachTask.isEmpty() ? "" : " (he said: " + coachTask + ")")
                 + ". If something is clearly wrong or can be done clearly better, give ONE short practical tip in simple Telugu; else reply NONE. "
@@ -236,7 +236,7 @@ final class MindScreen {
         catch (Exception e) { return; }
         double rs = Math.max(0, Usage.monthUsd(mp.provider()) - before) * Usage.INR;
         addSpend(c, rs);
-        MindStore.log(c, "screen coach", "App: " + pkg + " · " + MindStore.cut(screen, 400), reply, rs);
+        MindStore.log(c, "screen coach · " + mp.model(), "App: " + pkg + " · " + MindStore.cut(screen, 400), reply, rs);
         JSONObject j = MindStore.json(reply);
         if (j == null || j.optString("say", "NONE").trim().equalsIgnoreCase("NONE") || j.optString("say").isEmpty()) return;
         try {

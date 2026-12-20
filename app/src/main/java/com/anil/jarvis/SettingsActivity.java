@@ -6860,6 +6860,35 @@ public class SettingsActivity extends Activity {
         EditText cap = numberField("💰 రోజుకు ఖర్చు పరిమితి (₹): దాటితే ఆ రోజు ఆపి మీకు చెబుతుంది", String.valueOf(Math.round(Mind.cap(this))));
         cap.addTextChangedListener(after(s -> mindSave(Mind.CAP, s, true)));
 
+        // 👀 (Anil, 20 Dec "A · కళ్ళకు వేరే చౌక మెదడు ఇది చేద్దాం"): a cheaper model for the looks; empty = the thinking brain
+        mindSub("👀 కళ్ళ మెదడు (స్క్రీన్ చూడు, బుకింగ్ / షాపింగ్ చెక్, పని చూడు)");
+        note("ఆలోచనలు, సలహాలు పై ఆలోచన మెదడుతోనే. స్క్రీన్ / ఫోటో చూసి చెప్పే పనులు ఇక్కడ పెట్టిన మోడల్‌తో (చౌకది పెడితే ఖర్చు తక్కువ). ఖాళీగా ఉంటే పై ఆలోచన మెదడునే వాడతాను. బొమ్మలు చూడగలిగే మోడల్ పెట్టండి.");
+        RadioGroup eyesProv = new RadioGroup(this);
+        eyesProv.addView(radio(180, "ఆలోచన మెదడే (వేరేది లేదు)"));
+        eyesProv.addView(radio(181, "OpenAI"));
+        eyesProv.addView(radio(182, "Anthropic (Claude)"));
+        eyesProv.addView(radio(183, "Google (Gemini)"));
+        String ev = prefs.sp.getString(Mind.EYES_PROVIDER, "");
+        eyesProv.check(Prefs.OPENAI.equals(ev) ? 181 : Prefs.ANTHROPIC.equals(ev) ? 182 : Prefs.GEMINI.equals(ev) ? 183 : 180);
+        eyesProv.setOnCheckedChangeListener((g, id) -> {
+            prefs.sp.edit().putString(Mind.EYES_PROVIDER, id == 181 ? Prefs.OPENAI : id == 182 ? Prefs.ANTHROPIC : id == 183 ? Prefs.GEMINI : "").apply();
+            st.setText(Mind.status(this));
+        });
+        box.addView(eyesProv);
+        EditText eyesModel = field("కళ్ళ మెదడు మోడల్ పేరు (కింద 📋 నుంచి ఎంచుకోండి, లేదా టైప్ చేయండి)", prefs.sp.getString(Mind.EYES_MODEL, ""), false);
+        eyesModel.addTextChangedListener(after(s -> { prefs.sp.edit().putString(Mind.EYES_MODEL, s.trim()).apply(); st.setText(Mind.status(this)); }));
+        TextView eyesPick = Ui.text(this, "📋 అన్ని మోడల్స్ చూపించు, ఎంచుకో (ఒక్కో చూపుకు ఖర్చుతో)", 14.5f, accent);
+        eyesPick.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        eyesPick.setOnClickListener(v -> Models.pick(this, "👀 కళ్ళ మెదడు ఎంచుకోండి", new String[]{Prefs.OPENAI, Prefs.ANTHROPIC, Prefs.GEMINI},
+                new String[]{prefs.openAiKey(), prefs.anthropicKey(), prefs.geminiKey()}, eyesModel.getText().toString(),
+                "👀 ఒక చూపుకు, ఒక 15 ని. స్క్రీన్ సెషన్‌కు సుమారు ఖర్చు. చూసి చెప్పే పనికి చౌక మోడల్ సరిపోతుంది", Mind::lookCostSaid, it -> {
+                    eyesProv.check(Prefs.OPENAI.equals(it.provider) ? 181 : Prefs.ANTHROPIC.equals(it.provider) ? 182 : 183);
+                    eyesModel.setText(it.id);
+                    st.setText(Mind.status(this));
+                    Toast.makeText(this, "✓ కళ్ళ మెదడు: " + it.id + " (ఆలోచన మెదడు మారలేదు)", Toast.LENGTH_LONG).show();
+                }));
+        boxOf(eyesModel).addView(eyesPick);
+
         mindSub("🕊️ స్వేచ్ఛ");
         RadioGroup free = new RadioGroup(this);
         free.addView(radio(195, "1 · ముఖ్యమైనవే"));
