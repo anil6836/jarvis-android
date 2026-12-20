@@ -158,6 +158,13 @@ final class Mind {
         }
     }
 
+    /** 📋 The model list's cost line: about one think and a day of 3–4 (a prompt of ~3–6K tokens, an answer of ~250–900). */
+    static String costSaid(String model) {
+        double lo = Workshop.rupees(model, 3000, 0, 250), hi = Workshop.rupees(model, 6000, 0, 900);
+        return "ఒక ఆలోచన " + Workshop.fine(new double[]{lo, hi}) + " · రోజుకు " + Workshop.fine(new double[]{lo * 3, hi * 4})
+                + (Usage.knownPrice(model) ? "" : " (ధర అంచనా)");
+    }
+
     /** On mobile data (a metered network). */
     static boolean metered(Context c) {
         try {

@@ -6842,8 +6842,20 @@ public class SettingsActivity extends Activity {
             st.setText(Mind.status(this));
         });
         box.addView(prov);
-        EditText model = field("ఆలోచన మెదడు మోడల్ పేరు (పై కంపెనీ మోడల్స్ లిస్ట్‌లో చూడొచ్చు; మీ key తోనే)", prefs.sp.getString(Mind.MODEL, ""), false);
+        EditText model = field("ఆలోచన మెదడు మోడల్ పేరు (కింద 📋 నొక్కి లిస్ట్ నుంచి ఎంచుకోండి, లేదా టైప్ చేయండి; మీ key తోనే)", prefs.sp.getString(Mind.MODEL, ""), false);
         model.addTextChangedListener(after(s -> { prefs.sp.edit().putString(Mind.MODEL, s.trim()).apply(); st.setText(Mind.status(this)); }));
+        // 📋 (Anil, 20 Dec: "అక్కడ ఎంచుకోవడానికి మోడల్ ఆప్షన్స్ ఎందుకు పెట్టలేదు"): the models of his keys with the cost of one think; his tap picks
+        TextView mindPick = Ui.text(this, "📋 అన్ని మోడల్స్ చూపించు, ఎంచుకో (ఒక్కో ఆలోచనకు ఖర్చుతో)", 14.5f, accent);
+        mindPick.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        mindPick.setOnClickListener(v -> Models.pick(this, "🧠 ఆలోచన మెదడు ఎంచుకోండి", new String[]{Prefs.OPENAI, Prefs.ANTHROPIC, Prefs.GEMINI},
+                new String[]{prefs.openAiKey(), prefs.anthropicKey(), prefs.geminiKey()}, model.getText().toString(),
+                "🧠 ఒక ఆలోచనకు, రోజుకు (3–4 సార్లు) సుమారు ఖర్చు. పెద్ద మోడల్ = లోతైన సలహాలు, ఎక్కువ ఖర్చు", Mind::costSaid, it -> {
+                    prov.check(Prefs.OPENAI.equals(it.provider) ? 191 : Prefs.ANTHROPIC.equals(it.provider) ? 192 : 193);
+                    model.setText(it.id);
+                    st.setText(Mind.status(this));
+                    Toast.makeText(this, "✓ ఆలోచన మెదడు: " + it.id + " (మెయిన్ మెదడు మారలేదు)", Toast.LENGTH_LONG).show();
+                }));
+        boxOf(model).addView(mindPick);
         note("ఈ పనికి కొంచెం మంచి మోడల్ ఉంటే సలహాలు బాగుంటాయి; చిన్న మోడల్ అయితే అందరికీ తెలిసిన మాటలే చెప్పొచ్చు. రోజుకు కొన్నిసార్లే ఆలోచిస్తుంది.");
         EditText cap = numberField("💰 రోజుకు ఖర్చు పరిమితి (₹): దాటితే ఆ రోజు ఆపి మీకు చెబుతుంది", String.valueOf(Math.round(Mind.cap(this))));
         cap.addTextChangedListener(after(s -> mindSave(Mind.CAP, s, true)));

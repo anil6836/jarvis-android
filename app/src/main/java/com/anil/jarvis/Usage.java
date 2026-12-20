@@ -60,6 +60,12 @@ final class Usage {
             {"deepseek-v4-1-flash", 0.33, 0.33, 1.32}, {"e2ee-deepseek-v4-1-flash", 0.375, 0.375, 1.50},
     };
 
+    /** Gemini 3.7 / 3.8 Flash: the introductory $0.75 / $3.75 ends on 31 Dec 2026; from 1 Jan 2027 Google's standard $1.50 / $7.50 (Google's price page, read 20 Dec 2026). */
+    static boolean flashFullPrice(String m, java.time.LocalDate day) {
+        return (m.startsWith("gemini-3.8-flash") || m.startsWith("gemini-3.7-flash")) && !m.contains("lite") && !m.contains("live")
+                && !day.isBefore(java.time.LocalDate.of(2027, 1, 1));
+    }
+
     /** The price lines that stand for a whole company or family (a guess for a model not listed by name). */
     private static final java.util.List<String> FAMILY = java.util.Arrays.asList("gemini", "gpt-", "o", "claude", "claude-fable", "claude-opus", "claude-sonnet", "claude-haiku");
 
@@ -72,6 +78,7 @@ final class Usage {
 
     private static double[] price(String model) {
         String m = model == null ? "" : model.toLowerCase(Locale.ROOT).replaceFirst("^models/", "");
+        if (flashFullPrice(m, java.time.LocalDate.now())) return new double[]{1.50, 0.15, 7.50};
         for (Object[] p : PRICES) if (m.startsWith((String) p[0])) return new double[]{(Double) p[1], (Double) p[2], (Double) p[3]};
         return new double[]{2.00, 0.20, 10.00};
     }
