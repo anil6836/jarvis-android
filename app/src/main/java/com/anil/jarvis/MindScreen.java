@@ -88,6 +88,13 @@ final class MindScreen {
         return "";
     }
 
+    private static final Pattern WHEN = Pattern.compile("(?is).*(\\b\\d{1,2}[:.]\\d{2}\\s?(am|pm)\\b|\\b\\d{1,2}:\\d{2}\\b"
+            + "|\\b\\d{1,2}(st|nd|rd|th)?\\s?(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t|tember)?|oct(ober)?|nov(ember)?|dec(ember)?)\\b|\\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t|tember)?|oct(ober)?|nov(ember)?|dec(ember)?)\\s?\\d{1,2}\\b"
+            + "|\\b\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}\\b|\\b(mon(day)?|tue(s|sday)?|wed(nesday)?|thu(r|rs|rsday)?|fri(day)?|sat(urday)?|sun(day)?),?\\s?\\d{1,2}\\b|\\btoday\\b|\\btomorrow\\b).*");
+
+    /** The screen says when (a time, a date, a weekday with a day, today / tomorrow) — a booking is checked only then (pure). */
+    static boolean hasWhen(String text) { return text != null && WHEN.matcher(text).matches(); }
+
     // ---------------------------------------------------------------- the app in front (JarvisAccessibility)
 
     static void front(Context c, String pkg) {
@@ -113,7 +120,8 @@ final class MindScreen {
                 if (book && changed) {
                     String st = stage(text);
                     if ("booked".equals(st) && Mind.is(c, "trip")) MindStore.addTrip(c, ft[0], text);
-                    else if ("review".equals(st) && !hash.equals(checkedHash) && now - lastCheckAt > 180_000) {
+                    // (Anil, 20 Dec: BookMyShow was checked on "How many seats?", with no date / time on it) a booking is checked on a screen that shows when
+                    else if ("review".equals(st) && (shopApp(ft[0]) || hasWhen(text)) && !hash.equals(checkedHash) && now - lastCheckAt > 180_000) {
                         checkedHash = hash;
                         lastCheckAt = now;
                         final String p0 = ft[0];
