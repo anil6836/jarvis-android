@@ -78,6 +78,8 @@ final class GeminiLive implements LiveTalk {
     /** His words this turn came while Jarvis's voice was playing (or just after): only then can they be its own voice heard back. */
     private volatile boolean heardOverVoice;
     private volatile long voiceEndedAt, askedClassicAt, handoffMine;
+    /** 🎙️ The hand-off just run worked an app (phone_task): its end is told even if his talk cancelled the call. */
+    private volatile boolean handoffHadTask;
     /** The newest of his turns saved by this talk: when (its stamp) and whether it came while Jarvis was talking. */
     private volatile long savedTurnAt;
     private volatile boolean savedTurnOverVoice, askedThisTurn;
@@ -927,10 +929,23 @@ final class GeminiLive implements LiveTalk {
         // finished counts as always)
         if (overFull) Tools.echoTurns.add(at);
         store.addChat("user", t, false, at);
+        if (Tools.liveHandoffSince != 0 && !overFull) Tools.heardDuringTask(ctx, t, true); // 🎙️ Jarvis working an app meanwhile: it follows his words
         main.post(() -> { if (!closed) l.onLiveUser(t); });
     }
 
     private final Runnable heardSettled = this::settleHeard;
+
+    /** The words of a hand-off's result ("say" or "answer"), "" when none (pure). */
+    static String lateWords(String result) {
+        try {
+            JSONObject o = new JSONObject(result == null ? "" : result);
+            String w = o.optString("say", "").trim();
+            if (w.isEmpty()) w = o.optString("answer", "").trim();
+            return w;
+        } catch (Exception e) {
+            return "";
+        }
+    }
 
     /** Jarvis's words of this turn are complete (or cut off by him): shown and kept (the screen saves them). */
     private void finishSaid(String tail) {
@@ -966,6 +981,7 @@ final class GeminiLive implements LiveTalk {
 
     private void runTool(int my, String id, String name, JSONObject args) {
         if (closed || cancelledTools.remove(id)) return;
+        handoffHadTask = false;
         awaitHeard();
         if (closed || cancelledTools.remove(id)) return;
         String result;
@@ -1016,7 +1032,15 @@ final class GeminiLive implements LiveTalk {
             endRequested = true;
             main.postDelayed(() -> stop("interpreter"), 12000);
         }
-        if (closed || my != attempt || cancelledTools.remove(id)) return; // (an older line's call: its talk is gone)
+        if (closed || my != attempt) return; // (an older line's call: its talk is gone)
+        if (cancelledTools.remove(id)) {
+            // 🎙️ he talked while Jarvis worked an app, so Live dropped this call; the task's end still matters (a payment question, done)
+            if (handoffHadTask && ("classic_jarvis".equals(name) || "jarvis_brain".equals(name))) {
+                String late = lateWords(result);
+                if (!late.isEmpty()) sendText("[Jarvis's work in the app (the usual way) has just finished. Tell Anil this now, in one or two short lines: " + late + "]");
+            }
+            return;
+        }
         if ("jarvis_brain".equals(name)) { // (for "Jarvis చెక్": Live's next words are the brain's answer)
             try { brainReplyPending = !new JSONObject(result).optString("say").isEmpty(); } catch (Exception ignored) {}
         }
@@ -1126,6 +1150,7 @@ final class GeminiLive implements LiveTalk {
                 a = brain.ask(store.chat(), request.trim(), null, st);
             } finally {
                 if (Tools.liveHandoffSince == mine) Tools.liveHandoffSince = 0;
+                handoffHadTask = Tools.taskStartedAt >= mine;
             }
             return new JSONObject().put("ok", true).put("answer", a == null ? "" : a).toString();
         } catch (Exception e) {
@@ -1188,6 +1213,7 @@ final class GeminiLive implements LiveTalk {
                 a = brain.ask(new ArrayList<>(chat.subList(0, from)), asked, null, st);
             } finally {
                 if (Tools.liveHandoffSince == mine) Tools.liveHandoffSince = 0;
+                handoffHadTask = Tools.taskStartedAt >= mine;
             }
             String say = Spoken.say(GeminiLiveProto.speakable(a)); // (numbers as Telugu words, as the usual voice says them)
             return said(true, null, say.isEmpty() ? "సరే." : say);

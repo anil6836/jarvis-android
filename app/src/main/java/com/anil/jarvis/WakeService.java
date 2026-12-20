@@ -49,6 +49,7 @@ public class WakeService extends Service {
      * "Jarvis" even if another screen's talk mark is still set); otherwise any Jarvis talk.
      */
     private static boolean micBusy() {
+        if (TaskEars.running()) return true; // 🎙️ Jarvis is working an app and listening to him meanwhile
         if (JarvisCamera.open) return JarvisCamera.micInUse;
         return MainActivity.busyTalking() && !MainActivity.homeCallWhileSpeaking(); // (the home tablet: "Jarvis" over his voice)
     }

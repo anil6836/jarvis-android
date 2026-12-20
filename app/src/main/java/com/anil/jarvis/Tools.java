@@ -6621,7 +6621,72 @@ final class Tools {
         boolean general;            // any app, moving between apps (not a ticket booking in one app)
         boolean keepOpen;           // a search Jarvis filled in: the results stay on the screen for him to see
         String confirmLabel;        // Jarvis asked "… చేయమంటారా?" before a send / post / delete / call button
+        final java.util.concurrent.ConcurrentLinkedQueue<String> heard = new java.util.concurrent.ConcurrentLinkedQueue<>(); // 🎙️ his words while working
+        volatile boolean running;   // its step loop is going right now
+        volatile String lastHeard = ""; volatile long lastHeardAt;
     }
+
+    /** 🎙️ His new words into a running task, once (the live talk and a second call may pass the same words). */
+    private static boolean addHeard(AppTask t, String w) {
+        long now = System.currentTimeMillis();
+        String a = w.trim(), b = t.lastHeard;
+        if (a.isEmpty()) return false;
+        if (now - t.lastHeardAt < 30_000 && !b.isEmpty() && (a.contains(b) || b.contains(a))) return false;
+        t.lastHeard = a;
+        t.lastHeardAt = now;
+        t.heard.add(a);
+        JarvisAccessibility.updateControl("🎙️ విన్నాను: " + a);
+        return true;
+    }
+
+    /** 🎙️ He said stop (ఆపు) while Jarvis worked an app. */
+    private static volatile boolean stoppedByVoice;
+
+    /** When the last phone task's step loop began (wall clock): the live talk knows a hand-off worked an app. */
+    static volatile long taskStartedAt;
+
+    /**
+     * 🎙️ (Anil, 20 Dec: "మధ్యలో నేను మాట్లాడితే వినడం లేదు… మిగతా వాటిలో కూడా Jarvis వినాలి") His words while Jarvis works an app
+     * (heard by the live talk, or by TaskEars the usual way): "ఆపు" alone stops the task; anything else is followed from the
+     * next step (shown on the top bar). Never a yes to pay / send / delete / call: those buttons stay locked unless he says
+     * yes to Jarvis's own question. Words heard while a video / song or Jarvis's own voice is playing are not taken.
+     * live: from the Gemini Live talk.
+     */
+    static boolean heardDuringTask(android.content.Context c, String words, boolean live) {
+        AppTask t = appTask;
+        if (t == null || t.awaiting || words == null) return false;
+        String w = cleanHeard(words);
+        if (w.isEmpty()) return false;
+        try {
+            android.media.AudioManager am = c.getSystemService(android.media.AudioManager.class);
+            if (am != null && am.isMusicActive()) return false; // (a trailer / video playing: may not be his voice)
+            if (!live && (Announcer.audible() || Announcer.phoneAudible())) return false; // (Jarvis's own voice heard back)
+        } catch (Throwable ignored) {}
+        try {
+            android.os.Vibrator v = c.getSystemService(android.os.Vibrator.class);
+            if (v != null) v.vibrate(android.os.VibrationEffect.createOneShot(40, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (Throwable ignored) {}
+        if (isStopWords(w)) {
+            stoppedByVoice = true;
+            stopAgent();
+            return true;
+        }
+        addHeard(t, w);
+        return true;
+    }
+
+    /** His words without a leading "Jarvis" / "Hey Jarvis" and the ends' punctuation (pure). */
+    static String cleanHeard(String s) {
+        if (s == null) return "";
+        return s.trim().replaceFirst("(?i)^(hey\\s+|హే\\s*)?(jarvis|జార్విస్)[\\s,.!?:-]*", "").replaceAll("^[\\s,.!?-]+|[\\s,.!?।-]+$", "").trim();
+    }
+
+    private static final java.util.regex.Pattern STOP_WORDS = java.util.regex.Pattern.compile(
+            "(?i)^((అంతా|బుకింగ్|ఇది|ఈ పని|పని|అది)\\s*)?(ఆపు|ఆపేయ్|ఆపెయ్|ఆపేయి|ఆపండి|ఆపేయండి|ఆగు|ఆగండి|ఆపు ఆపు|వద్దు|వద్దు వద్దు|చాలు|ఇక చాలు|"
+                    + "క్యాన్సిల్|క్యాన్సిల్ చేయి|stop|stop it|cancel|leave it)(\\s*(sir|సర్|jarvis|జార్విస్))?$");
+
+    /** "ఆపు" / "వద్దు" / "stop" said on its own (not "లోయర్ బాల్కనీ వద్దు", which is a change) (pure). */
+    static boolean isStopWords(String w) { return w != null && STOP_WORDS.matcher(w.trim()).matches(); }
 
     /** His yes to "పంపమంటారా / చేయమంటారా?". */
     private static final java.util.regex.Pattern CONFIRM_YES = java.util.regex.Pattern.compile(
@@ -6858,6 +6923,16 @@ final class Tools {
             return err("screen_access_off", "Jarvis needs its screen switch to work inside apps. Accessibility settings were opened: Anil must switch on 'Jarvis స్క్రీన్'.");
         }
         if (Build.VERSION.SDK_INT < 30) return err("old_android", "Working inside apps needs Android 11 or newer.");
+        AppTask run = appTask;
+        if (run != null && run.running && !pay) {
+            // 🎙️ a second call while Jarvis is still working the app (his words in a live talk): never a second loop or a fresh
+            // start over the half-done task; his new words go into the running one
+            String more = answer != null && !answer.trim().isEmpty() ? answer.trim() : goal == null ? "" : goal.trim();
+            if (!more.isEmpty() && !more.equals(run.goal)) addHeard(run, cleanHeard(more));
+            return ok().put("status", "still_working").put("app", run.app)
+                    .put("note", "Jarvis is still working in " + run.app + " and now has his new words; it follows them from the next step. "
+                            + "Say only a short 'సరే Sir' (or nothing) and wait; do not start it again.").toString();
+        }
         AppTask t = appTask;
         boolean fresh = !pay && goal != null && !goal.trim().isEmpty() && (t == null || answer == null || answer.trim().isEmpty());
         if (fresh) {
@@ -6942,12 +7017,19 @@ final class Tools {
                 : pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK | android.os.PowerManager.ON_AFTER_RELEASE, "jarvis:apptask");
         if (lit != null) lit.acquire(5 * 60 * 1000L);
         JarvisAccessibility.showControl("మీ ఫోన్ వాడుతోంది…", Tools::stopAgent);
+        stoppedByVoice = false;
+        t.heard.clear();
+        boolean ears = liveHandoffSince == 0 && TaskEars.start(act()); // 🎙️ (a live talk hears him with its own mic)
+        t.running = true;
+        taskStartedAt = System.currentTimeMillis();
         try {
             return runAppTask(t);
         } catch (java.util.concurrent.CancellationException e) {
             stopAgent(); // ⏹ cut it half-way: nothing stays armed (no payment / button OK, no task to carry on later)
             throw e;
         } finally {
+            t.running = false;
+            if (ears) TaskEars.stop(act());
             JarvisAccessibility.hideControl();
             if (lit != null && lit.isHeld()) lit.release();
         }
@@ -7000,6 +7082,18 @@ final class Tools {
         long end = android.os.SystemClock.elapsedRealtime() + 240_000;
         int waits = 0;
         for (int step = 0; step < 40 && android.os.SystemClock.elapsedRealtime() < end && appTask == t; step++) {
+            boolean newWords = false;
+            for (String w; (w = t.heard.poll()) != null; ) { // 🎙️ what he said while Jarvis worked: followed from this step
+                newWords = true;
+                t.answers.put(w);
+                t.goal = t.goal + ". Change (Anil said while you worked): " + w;
+                t.steps.add("Anil said just now, while you worked: \"" + w + "\". Follow it from now on (where it differs, it replaces the plan; undo a step if needed). "
+                        + "It is never a yes to pay / send / delete / call.");
+            }
+            if (newWords) {
+                JarvisAccessibility.extrasAllowed = askedForExtras((t.goal + " " + t.answers).toLowerCase(Locale.ROOT));
+                end = Math.max(end, android.os.SystemClock.elapsedRealtime() + 90_000); // (a change needs a few more steps)
+            }
             JarvisAccessibility.Screen sc = t.general ? JarvisAccessibility.frontScreen() : JarvisAccessibility.screen(t.pkg);
             if (sc != null && t.general && (noAgent(sc.pkg) || noAgent(label(sc.pkg)))) {
                 // a banking / payment app came up: Jarvis never works there
@@ -7189,7 +7283,9 @@ final class Tools {
             }
             if (!action.equals("zoom") && !action.equals("wait")) Thread.sleep(1300);
         }
-        if (appTask != t) return ok().put("stopped", true).toString();
+        if (appTask != t) return stoppedByVoice
+                ? ok().put("stopped", true).put("by", "his words").put("note", "He said stop while you worked; the task is stopped. Say only: 'సరే Sir, ఆపేశాను.'").toString()
+                : ok().put("stopped", true).toString();
         t.awaiting = true;
         backToJarvis();
         t.time = android.os.SystemClock.elapsedRealtime();
