@@ -158,6 +158,16 @@ final class Mind {
         }
     }
 
+    /** On mobile data (a metered network). */
+    static boolean metered(Context c) {
+        try {
+            android.net.ConnectivityManager cm = c.getSystemService(android.net.ConnectivityManager.class);
+            return cm != null && cm.isActiveNetworkMetered();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** The card's top line: on / off, today's tips and spend, the model, learning / pause. */
     static String status(Context c) {
         if (!on(c)) return "ఆఫ్ · ఆన్ చేస్తే Jarvis తనే గమనించి, ఆలోచించి చెబుతాడు (AI ఖర్చు మీరు పెట్టిన పరిమితి లోపలే)";
@@ -176,6 +186,7 @@ final class Mind {
     static void tick(Context c, Prefs p, boolean hush) {
         if (!on(c) || p.homeMode() || CarBox.on(c)) return;
         MindDiary.sample(c, p);
+        learningOver(c);
         if (paused(c) || quietNow(c)) return;
         String slot = slotNow(c, LocalDateTime.now());
         SharedPreferences s = sp(c);
@@ -192,6 +203,19 @@ final class Mind {
         markDone(c, slot);
         final String sl = slot;
         work.execute(() -> { try { thinkNow(c, sl, ""); } catch (Throwable ignored) {} });
+    }
+
+    /** S41: the first week just ended → one card asking whether to give more freedom. */
+    private static void learningOver(Context c) {
+        SharedPreferences s = sp(c);
+        long until = s.getLong(LEARN_UNTIL, 0);
+        long now = System.currentTimeMillis();
+        if (until <= 1 || now < until || now - until > 2 * 86_400_000L || s.getBoolean("mind_learn_told", false) || quietNow(c)) return;
+        s.edit().putBoolean("mind_learn_told", true).apply();
+        try {
+            MindSpeak.give(c, new JSONObject().put("say", "🐣 నేర్చుకునే వారం అయింది. మీ 👍 / 👎 నుంచి నేర్చుకున్నాను. ఇక స్వేచ్ఛ పెంచనా? \"స్వేచ్ఛ 2 పెట్టు\" లేదా \"స్వేచ్ఛ 3 పెట్టు\" అనండి (⚙️ → 💭 సొంత ఆలోచన లో కూడా).")
+                    .put("why", "మొదటి 7 రోజులు తక్కువగా, కార్డులుగా మాత్రమే చెప్పాను").put("kind", "question").put("level", "normal").put("topic", "learning week").put("slot", "learn"));
+        } catch (Exception ignored) {}
     }
 
     private static void markDone(Context c, String slot) { sp(c).edit().putString("mind_done_" + slot, MindStore.today()).apply(); }
@@ -244,7 +268,7 @@ final class Mind {
         }
         String ctx = collect(app, slot, focus);
         String system = system(app, slot, focus);
-        boolean web = "evening".equals(slot) && is(app, "starter");
+        boolean web = "evening".equals(slot) && is(app, "starter") && !(saverOn(app) && metered(app)); // (S39: no web search on mobile data)
         String reply;
         double before = Usage.monthUsd(mp.provider());
         try {
@@ -366,6 +390,7 @@ final class Mind {
         if (!pat.isEmpty()) b.append("Patterns: ").append(String.join("; ", pat)).append(".\n");
         Tools tools = new Tools(new Host(c), Store.get(c), p);
         boolean big = "morning".equals(slot) || "evening".equals(slot) || "weekly".equals(slot) || "monthly".equals(slot) || !focus.isEmpty();
+
         add(b, "Day summary", tools, "day_summary", new JSONObject(), 2200);
         if (big) {
             add(b, "Calendar (2 days)", tools, "calendar_events", obj("days", 2), 900);
@@ -376,6 +401,15 @@ final class Mind {
             if (is(c, "trip")) add(b, "Trips", tools, "my_trips", new JSONObject(), 600);
         }
         if (is(c, "health")) add(b, "Steps today", tools, "steps_today", new JSONObject(), 250);
+        if (is(c, "mood") && is(c, "health")) { // S19: the watch's stress today (no label is ever kept)
+            try {
+                List<JSONObject> hl = HeartLog.all(c);
+                long now0 = System.currentTimeMillis(), dayStart = LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+                int[] base = HeartLog.baseline(hl, now0);
+                if (!hl.isEmpty() && base != null) b.append("Watch stress today: about ").append(HeartLog.stressPct(hl, base, dayStart, now0))
+                        .append("% of the day (stressed right now: ").append(HeartLog.stressed(hl, base, now0) ? "yes" : "no").append(").\n");
+            } catch (Throwable ignored) {}
+        }
         try { // missions (his to-dos) for S23
             StringBuilder m = new StringBuilder();
             for (JSONObject o : Store.get(c).missions()) if (!o.optBoolean("done")) m.append(m.length() == 0 ? "" : "; ").append(MindStore.cut(o.optString("text"), 80));
