@@ -332,6 +332,15 @@
             android:name=".CarEyes"
             android:exported="false"
             android:foregroundServiceType="camera" />
+        <!-- 🧠 S29: his tiredness from his own face while he uses the phone (once a minute, on the phone only, nothing saved or sent) -->
+        <service
+            android:name=".MindFace"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
+        <!-- 🧠 the buttons on Jarvis's own-thinking cards (👍 / 👎 / 🚫, the offered action, copy a draft) -->
+        <receiver
+            android:name=".MindReceiver"
+            android:exported="false" />
         <activity
             android:name=".CarPhotoActivity"
             android:exported="false"

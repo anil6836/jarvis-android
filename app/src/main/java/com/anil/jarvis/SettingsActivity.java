@@ -143,6 +143,7 @@ public class SettingsActivity extends Activity {
     static final String[][] GROUPS = {
             {"me", "👤", "నేను, లుక్", "పేరు, థీమ్, ముఖం, ఫ్లోటింగ్ బటన్"},
             {"brain", "🧠", "మెదడు, ఖర్చు", "AI, మోడల్స్, API keys, కోడింగ్"},
+            {"mind", "💭", "సొంత ఆలోచన", "Jarvis తనే గమనించి చెప్పడం, స్వేచ్ఛ, కోచ్‌లు, బుకింగ్"},
             {"voice", "🔊", "గొంతు, వినడం", "వాయిస్, సహజ గొంతు, Live, ⚡ వేగం, వేక్ వర్డ్, పవర్ బటన్"},
             {"watch", "⌚", "వాచ్", "వినడం, అలర్ట్స్, రోజువారీ, ఆరోగ్యం, రోడ్డు, రూపం"},
             {"msg", "💬", "మెసేజ్‌లు, కాల్స్", "కాల్స్, బ్రీఫింగ్, నోటిఫికేషన్లు, WhatsApp, స్క్రీన్, మోసం గార్డ్"},
@@ -1583,6 +1584,8 @@ public class SettingsActivity extends Activity {
         medContact = field("📞 ఎమర్జెన్సీ కాంటాక్ట్ (పేరు, నంబర్)", prefs.medContact(), false);
         note("ఇవి మీ ఫోన్‌లోనే ఉంటాయి. లాక్ స్క్రీన్ మీద కనిపించాలంటే ఫోన్ Settings → Notifications → Lock screen లో \"Show content\" ఆన్ ఉండాలి.");
 
+        mindCard(); // 🧠 Jarvis సొంత ఆలోచన (Anil, 20 Dec)
+
         section("ఆరోగ్యం, ఇతరాలు");
         coughAsk = toggle("🤧 దగ్గినా, తుమ్మినా (చిన్నగా అయినా) వెంటనే \"" + prefs.name() + ", ఏమైంది?\" అని అడుగు (\"Hey Jarvis\" వినే మైక్‌తోనే, ఫోన్‌లోనే; ఏదీ రికార్డ్ చేయదు)", prefs.coughAsk());
         coughGap = prefs.coughGapMinutes();
@@ -1737,6 +1740,7 @@ public class SettingsActivity extends Activity {
 
     static String groupOf(String title) {
         String t = title;
+        if (t.contains("సొంత ఆలోచన")) return "mind"; // 🧠 (its own tile)
         if (t.contains("Jarvis చెక్")) return "check";
         if (t.endsWith("(టాబ్లెట్)")) return "tab"; // (the tablet's cards, whatever their words: "మెసేజ్", "ఆరోగ్యం"…)
         if (t.contains("వాచ్")) return "watch"; // (the watch's six cards: "ఆరోగ్యం: వాచ్…", "రోడ్డు, భద్రత (వాచ్)"…)
@@ -6780,6 +6784,172 @@ public class SettingsActivity extends Activity {
         return b.toString();
     }
 
+    // ---------------------------------------------------------------- 🧠 Jarvis సొంత ఆలోచన (the card he approved, 20 Dec)
+
+    private TextView mindSub(String s) {
+        TextView t = Ui.text(this, s, 15.5f, Ui.TEXT);
+        t.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 2));
+        box.addView(t);
+        return t;
+    }
+
+    private void mindSave(String key, String v, boolean asFloat) {
+        try {
+            if (asFloat) prefs.sp.edit().putFloat(key, Float.parseFloat(v.trim())).apply();
+            else prefs.sp.edit().putInt(key, Integer.parseInt(v.trim())).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private static android.text.TextWatcher after(java.util.function.Consumer<String> f) {
+        return new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable e) { f.accept(e.toString()); }
+        };
+    }
+
+    private void mindCard() {
+        if (prefs.homeMode() || prefs.carMode()) return; // (his phone only)
+        section("🧠 Jarvis సొంత ఆలోచన");
+        final TextView st = Ui.text(this, Mind.status(this), 14.5f, Ui.CYAN);
+        st.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
+        box.addView(st);
+        Switch on = toggle("🧠 Jarvis తనే గమనించి, ఆలోచించి, అవసరమైనప్పుడు చెప్పాలి (ఆఫ్ = పాత Jarvis లాగే; పాత పనులన్నీ ఎప్పటిలాగే)", Mind.on(this));
+        on.setOnCheckedChangeListener((b, v) -> { Mind.turnOn(this, v); st.setText(Mind.status(this)); });
+        final TextView pause = button("", null);
+        final Runnable pauseText = () -> pause.setText(Mind.paused(this) ? "▶️ మళ్ళీ మొదలుపెట్టు" : "🌙 ఈరోజు మౌనం · ⏸️ గంట ఆగు");
+        pauseText.run();
+        pause.setOnClickListener(v -> {
+            if (Mind.paused(this)) { Mind.resume(this); pauseText.run(); st.setText(Mind.status(this)); return; }
+            new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setItems(new String[]{"🌙 ఈరోజు అంతా మౌనం", "⏸️ గంట ఆగు", "⏸️ 3 గంటలు ఆగు"}, (d, w) -> {
+                        if (w == 0) Mind.pauseToday(this); else Mind.pauseHours(this, w == 1 ? 1 : 3);
+                        pauseText.run();
+                        st.setText(Mind.status(this));
+                    }).setNegativeButton("వద్దు", null).show();
+        });
+
+        mindSub("🧠 ఆలోచన మెదడు, ఖర్చు");
+        RadioGroup prov = new RadioGroup(this);
+        prov.addView(radio(190, "ఇంకా ఎంచుకోలేదు (ఆలోచించను)"));
+        prov.addView(radio(191, "OpenAI"));
+        prov.addView(radio(192, "Anthropic (Claude)"));
+        prov.addView(radio(193, "Google (Gemini)"));
+        String pv = prefs.sp.getString(Mind.PROVIDER, "");
+        prov.check(Prefs.OPENAI.equals(pv) ? 191 : Prefs.ANTHROPIC.equals(pv) ? 192 : Prefs.GEMINI.equals(pv) ? 193 : 190);
+        prov.setOnCheckedChangeListener((g, id) -> {
+            prefs.sp.edit().putString(Mind.PROVIDER, id == 191 ? Prefs.OPENAI : id == 192 ? Prefs.ANTHROPIC : id == 193 ? Prefs.GEMINI : "").apply();
+            st.setText(Mind.status(this));
+        });
+        box.addView(prov);
+        EditText model = field("ఆలోచన మెదడు మోడల్ పేరు (పై కంపెనీ మోడల్స్ లిస్ట్‌లో చూడొచ్చు; మీ key తోనే)", prefs.sp.getString(Mind.MODEL, ""), false);
+        model.addTextChangedListener(after(s -> { prefs.sp.edit().putString(Mind.MODEL, s.trim()).apply(); st.setText(Mind.status(this)); }));
+        note("ఈ పనికి కొంచెం మంచి మోడల్ ఉంటే సలహాలు బాగుంటాయి; చిన్న మోడల్ అయితే అందరికీ తెలిసిన మాటలే చెప్పొచ్చు. రోజుకు కొన్నిసార్లే ఆలోచిస్తుంది.");
+        EditText cap = numberField("💰 రోజుకు ఖర్చు పరిమితి (₹): దాటితే ఆ రోజు ఆపి మీకు చెబుతుంది", String.valueOf(Math.round(Mind.cap(this))));
+        cap.addTextChangedListener(after(s -> mindSave(Mind.CAP, s, true)));
+
+        mindSub("🕊️ స్వేచ్ఛ");
+        RadioGroup free = new RadioGroup(this);
+        free.addView(radio(195, "1 · ముఖ్యమైనవే"));
+        free.addView(radio(196, "2 · మధ్యస్థం (ముఖ్యమైనవి + అప్పుడప్పుడు ఐడియాలు)"));
+        free.addView(radio(197, "3 · పూర్తి స్వేచ్ఛ (సొంత అభిప్రాయాలు, మీతో విభేదించడం, కొత్త ఐడియాలు, జోకులు)"));
+        int fv = prefs.sp.getInt(Mind.FREE, 2);
+        free.check(fv == 1 ? 195 : fv == 3 ? 197 : 196);
+        free.setOnCheckedChangeListener((g, id) -> prefs.sp.edit().putInt(Mind.FREE, id == 195 ? 1 : id == 197 ? 3 : 2).apply());
+        box.addView(free);
+        Switch learn = toggle("🐣 మొదటి వారం నేర్చుకునే మోడ్ (స్వేచ్ఛ 1, కార్డులు మాత్రమే, ప్రతి సలహాకి 👍 / 👎): ఆఫ్ చేస్తే వెంటనే ముగుస్తుంది", Mind.learning(this));
+        learn.setOnCheckedChangeListener((b, v) -> { if (v) Mind.startLearning(this); else Mind.endLearning(this); st.setText(Mind.status(this)); });
+
+        mindSub("🕘 ఎప్పుడు");
+        EditText max = numberField("💬 రోజుకు గరిష్ఠ సలహాలు (భద్రత హెచ్చరికలు తప్ప)", String.valueOf(Mind.maxDay(this)));
+        max.addTextChangedListener(after(s -> mindSave(Mind.MAX, s, false)));
+        final TextView quiet = button("", null);
+        final Runnable quietText = () -> quiet.setText("🌙 మౌనం సమయం: " + hm(Mind.quietFrom(this)) + " – " + hm(Mind.quietTo(this)) + " (మార్చడానికి నొక్కండి)");
+        quietText.run();
+        quiet.setOnClickListener(v -> new android.app.TimePickerDialog(this, android.R.style.Theme_Material_Dialog_Alert, (tp, h1, m1) -> {
+            prefs.sp.edit().putInt(Mind.QFROM, h1 * 60 + m1).apply();
+            new android.app.TimePickerDialog(this, android.R.style.Theme_Material_Dialog_Alert, (tp2, h2, m2) -> {
+                prefs.sp.edit().putInt(Mind.QTO, h2 * 60 + m2).apply();
+                quietText.run();
+            }, Mind.quietTo(this) / 60, Mind.quietTo(this) % 60, false).show();
+        }, Mind.quietFrom(this) / 60, Mind.quietFrom(this) % 60, false).show());
+        Switch priv = toggle("🔒 ఆరోగ్యం, డబ్బు, సొంత విషయాలు స్పీకర్‌లో గట్టిగా చెప్పకు (కార్డు / ఇయర్‌ఫోన్స్ / వాచ్ మాత్రమే)", Mind.privateQuiet(this));
+        priv.setOnCheckedChangeListener((b, v) -> prefs.sp.edit().putBoolean(Mind.PRIVATE, v).apply());
+        Switch dbl = toggle("🤝 పాత Jarvis ఇవాళ చెప్పినదే మళ్ళీ చెప్పకు", Mind.noDouble(this));
+        dbl.setOnCheckedChangeListener((b, v) -> prefs.sp.edit().putBoolean(Mind.NODOUBLE, v).apply());
+        Switch sav = toggle("🔋 బ్యాటరీ 20% కంటే తక్కువ / సేవర్ ఆన్ అయితే తక్కువ ఆలోచించు, కెమెరా ఆపు", Mind.saverOn(this));
+        sav.setOnCheckedChangeListener((b, v) -> prefs.sp.edit().putBoolean(Mind.SAVER, v).apply());
+
+        mindSub("✅ ఏమి చేయాలి");
+        for (String[] r : Mind.DO) { Switch s = toggle(r[1], Mind.is(this, r[0])); s.setOnCheckedChangeListener((b, v) -> Mind.set(this, r[0], v)); }
+        mindSub("👀 ఏమి చూడొచ్చు");
+        for (String[] r : Mind.SEE) { Switch s = toggle(r[1], Mind.is(this, r[0])); s.setOnCheckedChangeListener((b, v) -> Mind.set(this, r[0], v)); }
+        note("అన్నీ ఫోన్‌లోనే ఉంటాయి (30 రోజుల తర్వాత తనే తీసేస్తుంది). ఆలోచించేటప్పుడు రోజు సారాంశం మాత్రమే మీ AI కంపెనీకి వెళ్తుంది.");
+        mindSub("🛠️ కళ్ళు, కోచ్‌లు");
+        for (String[] r : Mind.EYES) { Switch s = toggle(r[1], Mind.is(this, r[0])); s.setOnCheckedChangeListener((b, v) -> Mind.set(this, r[0], v)); }
+        note("😴 ముఖం చూసేది ఫోన్‌లోనే (Google ML Kit): ఫోటో సేవ్ చేయదు, పంపదు, AI కి వెళ్ళదు. కెమెరా వాడినప్పుడు Android ఆకుపచ్చ చుక్క, చూస్తున్నంతసేపు ఒక నోటిఫికేషన్ ఉంటాయి. "
+                + "కాల్స్‌లో, స్క్రీన్ ఆఫ్‌లో, వేరే యాప్ కెమెరా వాడుతున్నప్పుడు చూడదు. ఫోన్ రీస్టార్ట్ అయితే Jarvis ఒకసారి తెరిస్తే మళ్ళీ మొదలవుతుంది."
+                + (MindFace.status.isEmpty() ? "" : "\nఇప్పుడు: " + MindFace.status));
+        note("🧾 బుకింగ్ / షాపింగ్ యాప్స్‌లో రివ్యూ / చెక్అవుట్ స్క్రీన్ దగ్గర ఒకసారి చెక్ చేస్తుంది. పేమెంట్ పేజీ (UPI / కార్డ్ / OTP) ఎప్పుడూ చూడదు, డబ్బు మీరే కడతారు. "
+                + "👀 Jarvis కెమెరాలో \"నా పని చూడు, టంకం వేస్తున్నాను\" అనండి.");
+        button("🖥️ నా స్క్రీన్ చూడు (15 నిమిషాలు)", v -> {
+            String r = MindScreen.startCoach(this, "");
+            Toast.makeText(this, r.equals("ok") ? "🖥️ 15 నిమిషాలు మీ స్క్రీన్ చూస్తాను" : r.equals("no_access") ? "ముందు ఫోన్ Settings → Accessibility → Jarvis ఆన్ చేయండి"
+                    : "ముందు పైన ఆలోచన మెదడు మోడల్ పెట్టండి", Toast.LENGTH_LONG).show();
+        });
+
+        mindSub("📒 నేర్చుకున్నవి");
+        button("📒 Jarvis కి నా గురించి తెలిసినవి (చూడు / తీసేయి)", v -> mindKnown());
+        button("🕘 ఇటీవలి సలహాలు, ఎందుకు చెప్పాడు", v -> mindText("🕘 ఇటీవలి సలహాలు", MindSpeak.recent(this, 15)));
+        button("🔍 AI కి ఏం పంపాను (ప్రతి ఆలోచన, ఖర్చు)", v -> mindText("🔍 AI కి పంపినవి", String.join("\n\n", MindStore.logLines(this, 12))));
+        button("🧠 ఇప్పుడే ఒకసారి ఆలోచించు", v -> {
+            if (!Mind.on(this)) { Toast.makeText(this, "ముందు పైన స్విచ్ ఆన్ చేయండి", Toast.LENGTH_SHORT).show(); return; }
+            Mind.thinkAsync(this, "now", "anything worth telling him now");
+            Toast.makeText(this, "🧠 ఆలోచిస్తున్నాను: చెప్పాల్సింది ఉంటే కార్డ్ వస్తుంది", Toast.LENGTH_LONG).show();
+        });
+        button("🗑️ నా గురించి గమనించినవన్నీ తుడిచేయి", v -> new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setMessage("డైరీ, నేర్చుకున్నవి, లక్ష్యాలు, సలహాల చరిత్ర, AI లాగ్ అన్నీ తుడిచేయనా?")
+                .setPositiveButton("తుడిచేయి", (d, w) -> { MindStore.wipe(this); st.setText(Mind.status(this)); Toast.makeText(this, "🗑️ అన్నీ తుడిచేశాను", Toast.LENGTH_SHORT).show(); })
+                .setNegativeButton("వద్దు", null).show());
+        note("మాటతో: \"సొంత ఆలోచన ఆపు\", \"ఈరోజు సలహాలు వద్దు\", \"ఎందుకు చెప్పావు?\", \"నేను ఏం మర్చిపోయాను?\", \"నా లక్ష్యం: …\", \"నా స్క్రీన్ చూడు\".");
+    }
+
+    private static String hm(int min) {
+        int h = min / 60, m = min % 60;
+        return String.format(Locale.ENGLISH, "%d:%02d %s", h % 12 == 0 ? 12 : h % 12, m, h < 12 ? "AM" : "PM");
+    }
+
+    private void mindText(String title, String body) {
+        TextView t = Ui.text(this, body.isEmpty() ? "ఇంకా ఏమీ లేదు." : body, 14, Ui.TEXT);
+        t.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 10));
+        t.setTextIsSelectable(true);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(t);
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(title).setView(sv).setPositiveButton("సరే", null).show();
+    }
+
+    /** S36: everything it knows about him — learnt topics, goals, the patterns it sees — a row = take it away. */
+    private void mindKnown() {
+        Toast.makeText(this, "📒 చూస్తున్నాను…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            java.util.List<String> rows = new java.util.ArrayList<>(MindStore.learnedLines(this));
+            java.util.List<String> pat = MindDiary.patterns(MindDiary.days(this, 14), Mind.is(this, "sleep"), Mind.is(this, "money"), Mind.is(this, "health"));
+            for (String s : pat) rows.add("📊 " + s);
+            runOnUiThread(() -> { if (!isFinishing()) mindKnownShow(rows); });
+        }, "jarvis-mind-known").start();
+    }
+
+    private void mindKnownShow(java.util.List<String> rows) {
+        if (rows.isEmpty()) { mindText("📒 Jarvis కి తెలిసినవి", "ఇంకా ఏమీ నేర్చుకోలేదు. సలహాలకు 👍 / 👎 నొక్కితే నేర్చుకుంటాను."); return; }
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("📒 Jarvis కి తెలిసినవి (నొక్కితే తీసేస్తాను)")
+                .setItems(rows.toArray(new String[0]), (d, w) -> {
+                    String r = rows.get(w);
+                    if (r.startsWith("📊 ")) { Toast.makeText(this, "ఇది మీ డైరీ లెక్క: 'అన్నీ తుడిచేయి' తో పోతుంది", Toast.LENGTH_LONG).show(); return; }
+                    MindStore.forgetLine(this, r);
+                    Toast.makeText(this, "తీసేశాను", Toast.LENGTH_SHORT).show();
+                }).setNegativeButton("మూసేయి", null).show();
+    }
+
     /** 🔕 the do-not-read list: a row = take it off (after a yes), ➕ = add a name / number / group. */
     private void dnrDialog(Runnable after) {
         java.util.List<String> l = DoNotRead.lines(this);
@@ -6875,6 +7045,7 @@ public class SettingsActivity extends Activity {
     static final String[][] GROUPS_NEW = {
             {"me", "👤", "నేను, లుక్", "పేరు, థీమ్, ముఖం, ఫ్లోటింగ్ బటన్"},
             {"brain", "🧠", "మెదడు", "AI, మోడల్స్, API keys, కోడింగ్"},
+            {"mind", "💭", "సొంత ఆలోచన", "Jarvis తనే గమనించి చెప్పడం, స్వేచ్ఛ, కోచ్‌లు, బుకింగ్"},
             {"voice", "🔊", "గొంతు, వినడం", "వాయిస్, సహజ గొంతు, Live, ⚡ వేగం, వేక్ వర్డ్, పవర్ బటన్"},
             {"msg", "💬", "మెసేజ్‌లు", "బ్రీఫింగ్, నోటిఫికేషన్లు, WhatsApp, స్క్రీన్, మోసం గార్డ్"},
             {"calls", "📞", "కాల్స్", "కాల్ వచ్చినప్పుడు, బిజీ, VIP"},

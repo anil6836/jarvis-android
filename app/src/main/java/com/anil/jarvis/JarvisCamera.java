@@ -544,8 +544,52 @@ public class JarvisCamera extends Activity implements VoiceIO.Listener, ScanActi
         refreshButtons();
     }
 
+    // ---------------------------------------------------------------- 🧠 S13: "నా పని చూడు" (the camera coach, his words each time)
+
+    private volatile boolean workWatch;
+    private String workTask = "";
+    private long workUntil;
+
+    private boolean workWatchWords(String t) {
+        if (t.matches(".*(పని చూడటం ఆపు|పని చూడు ఆపు|చూడటం ఆపు|కోచ్ ఆపు|stop watching).*") && workWatch) {
+            workWatch = false;
+            main.removeCallbacks(workTick);
+            say("సరే, మీ పని చూడటం ఆపాను.");
+            return true;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:నా )?పని చూడు|watch my work|నేను చేసేది చూడు").matcher(t);
+        if (!m.find()) return false;
+        if (!Mind.on(this) || Prefs.mind(this) == null) { say("ముందు సెట్టింగ్స్ → 🧠 సొంత ఆలోచన ఆన్ చేసి, ఆలోచన మెదడు మోడల్ పెట్టండి."); return true; }
+        workTask = t.substring(m.end()).replaceAll("^[ ,:-]+", "").trim();
+        workWatch = true;
+        workUntil = System.currentTimeMillis() + 30 * 60_000L;
+        say("సరే, మీ పని చూస్తాను. ఏదైనా తప్పుగా కనిపిస్తే చెబుతాను. ఆపాలంటే 'పని చూడటం ఆపు' అనండి.");
+        main.removeCallbacks(workTick);
+        main.postDelayed(workTick, 8000);
+        return true;
+    }
+
+    private final Runnable workTick = new Runnable() {
+        @Override public void run() {
+            if (!workWatch || !open) return;
+            if (System.currentTimeMillis() > workUntil) { workWatch = false; say("30 నిమిషాలు అయింది: పని చూడటం ఆపాను."); return; }
+            if (!speaking && !voice.speaking) {
+                final Bitmap pic = cam.frame(900);
+                if (pic != null) {
+                    final String task = workTask;
+                    work.execute(() -> {
+                        String tip = MindCoach.cameraLook(JarvisCamera.this, task, pic);
+                        if (tip != null && workWatch) main.post(() -> say(tip));
+                    });
+                }
+            }
+            main.postDelayed(this, 20_000);
+        }
+    };
+
     @Override protected void onPause() {
         super.onPause();
+        workWatch = false; // (🧠 S13 ends when the camera goes behind)
         if (screenLive != null) screenLive.stop("away"); // (Live ends when the camera goes behind)
         try { Power.sample(this); } catch (Throwable ignored) {} // V12: the camera's minutes, credited while it is still open
         open = false;
@@ -895,6 +939,7 @@ public class JarvisCamera extends Activity implements VoiceIO.Listener, ScanActi
     private void heard(String text) {
         String t = text.toLowerCase(Locale.ROOT).replaceAll("[\\p{Punct}।]", " ").replaceAll("జార్విస్|jarvis|ప్లీజ్|please", " ")
                 .replaceAll("\\s+", " ").trim();
+        if (workWatchWords(t)) return; // 🧠 S13
         int words = t.isEmpty() ? 0 : t.split(" ").length;
         if (words <= 4) {
             int cmd = VoiceIO.command(t);

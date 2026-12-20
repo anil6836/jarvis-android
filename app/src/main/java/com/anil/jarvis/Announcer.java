@@ -118,6 +118,7 @@ final class Announcer {
      */
     static void say(Context c, String text) {
         if (text == null || text.trim().isEmpty()) return;
+        MindStore.said(c, text); // 🧠 S42
         if (RecorderService.recording) return; // a sermon / meeting is being recorded: silence (notifications still come)
         if (HomeCare.on(c) && MainActivity.homeAsk(text.trim(), Emotion.forText(text), false)) return;
         sayDirect(c, text);

@@ -536,6 +536,11 @@ final class Brain {
     private String situation() {
         try {
             String s = Situation.of(prefs.app); // also for the morning briefing, which has no tools
+            try { // 🧠 S20 (Jarvis సొంత ఆలోచన on, his "నిజాయితీ అభిప్రాయం" switch)
+                if (Mind.on(prefs.app) && Mind.is(prefs.app, "opinion"))
+                    s += "- When he asks your own view ('నువ్వు అయితే ఏం చేస్తావు?', 'ఇది మంచిదా?'), give your honest view in 1-2 sentences with the reason"
+                            + (Mind.freedom(prefs.app) >= 3 ? "; you may gently disagree with him when you honestly think so" : "") + ".\n";
+            } catch (Throwable ignored) {}
             return s.isEmpty() ? "(nothing known)\n" : s;
         } catch (Throwable e) {
             return "(nothing known)\n";
@@ -795,6 +800,9 @@ final class Brain {
                 + "confirmed=true only after his yes. 'రవి ని మళ్ళీ చదువు' -> do_not_read remove; 'ఎవరెవరిని చదవకూడదు?' -> do_not_read list.\n"
                 + "- ⏸️ News pause: 'వార్తలు గంట సేపు ఆపు', 'రాత్రి 9 వరకు వార్తలు చదవకు', 'ఈరోజు వార్తలు వద్దు' -> news_pause pause (minutes / until HH:mm / today); "
                 + "'వార్తలు మళ్ళీ చదువు' -> news_pause resume; 'Way2News ఇక ఎప్పుడూ చదవకు' -> news_pause off; 'Way2News మళ్ళీ మొదలుపెట్టు' -> news_pause on.\n"
+                + "- 🧠 Jarvis's own thinking: 'సొంత ఆలోచన ఆన్ చేయి / ఆపు', 'ఈరోజు సలహాలు వద్దు', 'గంట సేపు ఆగు', 'నేను ఏం మర్చిపోయాను?', 'ఎందుకు చెప్పావు?', "
+                + "'ఆ సలహా గురించి ఇంకా చెప్పు', 'ఆ సలహా బాగుంది / నచ్చలేదు / ఇలాంటివి వద్దు', 'స్వేచ్ఛ 3 పెట్టు', 'ఇవాళ ముఖం చూసి చెప్పకు', 'నా స్క్రీన్ చూడు', "
+                + "'ఇప్పుడు ఏమైనా సలహా ఉందా?' -> own_mind. 'నా లక్ష్యం: …', 'నా లక్ష్యాలు ఏంటి?', 'ఆ లక్ష్యం అయింది' -> mind_goal.\n"
                 + "- Auto video: 'నిన్నటి ట్రిప్ వీడియో చేయి', 'ఈ నెల రీక్యాప్ వీడియో', 'అమ్మ వీడియో చేయి', 'ఇవాళ్టి స్టేటస్ వీడియో' -> video_editor action auto with his words as text (pack when he also wants the photos / album). 'క్లిప్స్ VN లో / CapCut లో తెరువు' -> video_editor action handoff with his words (app name included); 'ఎడిట్ కిట్ చేయి' -> action kit. Jarvis makes it in the background; never shares by itself.\n"
                 + "- EV charging ('దగ్గర్లో ఛార్జింగ్ స్టేషన్', 'Statiq లో చూపించు') -> ev_chargers; say the nearest 2-3 with km and plugs; to go there -> open_maps navigate=true with its maps_place. Live free/busy status and payment are in his charger app.\n"
                 + "- Bus timings ('X నుంచి Y కి బస్ టైమింగ్స్', 'ఇప్పుడు Y కి బస్ ఉందా?', 'ఆర్టీసీ బస్సులు ఎప్పుడు?') -> travel_search kind=timings; "

@@ -35,7 +35,7 @@ final class Filler {
     private static final Set<String> QUIET = new HashSet<>(Arrays.asList(
             "jarvis_mood", "save_memory", "forget_memory", "add_mission", "complete_mission", "play_youtube", "media_control",
             "local_media", "voice_mode", "call_contact", "call_control", "find_phone", "open_app", "close_app", "flashlight",
-            "set_alarm", "set_timer", "stopwatch", "phone_setting", "night_mode", "cinema_mode", "do_not_read", "news_pause", "driving_mode", "sos", "sounds", "song_alarm",
+            "set_alarm", "set_timer", "stopwatch", "phone_setting", "night_mode", "cinema_mode", "do_not_read", "news_pause", "mind_goal", "driving_mode", "sos", "sounds", "song_alarm",
             "interpreter", "english_practice", "jarvis_camera", "look_through_camera", "read_screen", "voice_recorder", "send_draft",
             "more_tools"));
 

@@ -746,6 +746,19 @@ final class Tools {
                         + "off = never read them (the ⚙️ switch off), on = read them again (switch on); status.",
                 schema(new String[][]{{"action", "string", "pause, resume, off, on or status"}, {"minutes", "integer", "For pause: how many minutes"},
                         {"until", "string", "For pause: a clock time 'HH:mm' (24h)"}, {"today", "boolean", "For pause: the rest of today"}}, "action")));
+        DEFS.add(new Def("own_mind",
+                "🧠 Jarvis's own thinking (Settings → 🧠 సొంత ఆలోచన): status (on / off, today's tips and cost, recent tips); on / off; pause (hours, or today=true) / resume; "
+                        + "think_now = think about his day now (focus = what to think about; 'forgot' = what he may have forgotten); why = why the last tip was said; "
+                        + "more = the last tip's details so you can explain it; feedback = good / bad / block on the last tip; freedom = 1 / 2 / 3; "
+                        + "face_off_today = no face-tiredness tips today; screen_coach = watch his screen for 15 min (task = what he is doing) / screen_coach_off; "
+                        + "learning_end / learning_start = the first-week learning mode; wipe = delete everything it learnt (only after he confirms: confirmed=true).",
+                schema(new String[][]{{"action", "string", "status, on, off, pause, resume, think_now, why, more, feedback, freedom, face_off_today, screen_coach, screen_coach_off, learning_end, learning_start or wipe"},
+                        {"hours", "number", "For pause"}, {"today", "boolean", "For pause: the rest of today"}, {"focus", "string", "For think_now"},
+                        {"value", "string", "For feedback: good / bad / block; for freedom: 1, 2 or 3"}, {"task", "string", "For screen_coach"},
+                        {"confirmed", "boolean", "For wipe: true only after he said yes"}}, "action")));
+        DEFS.add(new Def("mind_goal",
+                "🎯 His goals for Jarvis's own thinking (it plans steps and reminds him on its own): add (goal, why), list, done (words of the goal), remove.",
+                schema(new String[][]{{"action", "string", "add, list, done or remove"}, {"goal", "string", "The goal, in his words"}, {"why", "string", "Optional: why it matters to him"}}, "action")));
         DEFS.add(new Def("find_phone",
                 "Anil cannot find his phone ('ఎక్కడున్నావ్?', 'where are you'): ring loudly and blink the flashlight (action ring, the default). "
                         + "From another phone he can send his secret code by SMS or WhatsApp and this phone rings even on silent: "
@@ -1425,6 +1438,8 @@ final class Tools {
             case "cinema_mode": return "🎬 సినిమా మోడ్…";
             case "do_not_read": return "🔕 చదవకూడని లిస్ట్…";
             case "news_pause": return "⏸️ వార్తలు…";
+            case "own_mind": return "🧠 సొంత ఆలోచన…";
+            case "mind_goal": return "🎯 లక్ష్యాలు…";
             case "find_phone": return "ఇక్కడే ఉన్నాను!";
             case "add_expense": return "ఖర్చు రాస్తున్నాను…";
             case "bike_range": return "రేంజ్ లెక్కపెడుతున్నాను…";
@@ -1700,6 +1715,8 @@ final class Tools {
                 case "cinema_mode": return cinemaMode(a.optBoolean("on", true), a.optDouble("hours", 0));
                 case "do_not_read": return doNotRead(a);
                 case "news_pause": return newsPause(a);
+                case "own_mind": return ownMind(a);
+                case "mind_goal": return mindGoal(a);
                 case "find_phone": return findPhone(a);
                 case "add_expense": return addExpense(a.optDouble("amount", 0), a.optString("what", ""), a.optString("shop", ""),
                         a.optString("category", ""), a.optString("date", ""));
@@ -4789,6 +4806,106 @@ final class Tools {
         return ok().put("added", e.line()).put("note", "Tell him in one or two short lines: సరే, " + shown + " " + whatTe + " ఇక చదవను"
                 + (call ? "; కాల్ వస్తే ఫోన్ మామూలుగా మోగుతుంది, పేరు చెప్పను, 5 నిమిషాల్లో 3 సార్లు చేస్తే మాత్రం ఒక్కసారి చెబుతాను" : "")
                 + ". 'మళ్ళీ చదువు' అంటే తీసేస్తాను.").toString();
+    }
+
+    /** 🧠 Jarvis's own thinking by voice (Anil, 20 Dec). */
+    private String ownMind(JSONObject a) throws Exception {
+        Context c = act();
+        String action = a.optString("action", "status").trim().toLowerCase(Locale.ROOT);
+        JSONObject last = MindStore.lastTip(c);
+        switch (action) {
+            case "on":
+                Mind.turnOn(c, true);
+                return ok().put("status", Mind.status(c)).put("note", Mind.model(c).isEmpty()
+                        ? "Tell him: సొంత ఆలోచన ఆన్ చేశాను, కానీ ⚙️ → 🧠 సొంత ఆలోచన లో 'ఆలోచన మెదడు' మోడల్ ఎంచుకునే వరకు ఆలోచించను."
+                        : "Tell him in one line: సరే, ఇక నేనే గమనించి అవసరమైనప్పుడు చెబుతాను (మొదటి వారం తక్కువగా, కార్డులుగా).").toString();
+            case "off":
+                Mind.turnOn(c, false);
+                return ok().put("note", "Tell him: సరే, సొంత ఆలోచన ఆపాను. పాత పనులన్నీ ఎప్పటిలాగే ఉంటాయి.").toString();
+            case "pause": {
+                long end = a.optBoolean("today", false) ? Mind.pauseToday(c) : Mind.pauseHours(c, a.optDouble("hours", 1));
+                return ok().put("until", MindStore.clock(end)).put("note", "Tell him in one line until when you will stay quiet (" + MindStore.clock(end) + "); safety warnings still come.").toString();
+            }
+            case "resume":
+                Mind.resume(c);
+                return ok().put("note", "Tell him: సరే, మళ్ళీ మొదలుపెట్టాను.").toString();
+            case "think_now": {
+                if (!Mind.on(c)) return err("off", "Jarvis's own thinking is off. Ask if he wants it on (own_mind on).");
+                String focus = a.optString("focus", "").trim();
+                if (focus.equalsIgnoreCase("forgot")) focus = "what he may have forgotten: open to-dos, reminders, bills, debts, promises in messages, half-done work";
+                String r = Mind.thinkNow(c, "now", focus.isEmpty() ? "anything worth telling him now" : focus);
+                return ok().put("result", r).put("recent", MindSpeak.recent(c, 2)).put("note", r.startsWith("told")
+                        ? "The tip(s) are on his card (and in 'recent'); say them in one or two short lines."
+                        : r.equals("no_model") ? "Tell him the thinking model is not chosen yet (⚙️ → 🧠 సొంత ఆలోచన)."
+                        : r.equals("cap") ? "Tell him today's thinking cost limit is reached."
+                        : r.equals("error") ? "Tell him the thinking AI gave an error; the reason is in ⚙️ → 🧠." : "Tell him: ఇప్పుడు చెప్పాల్సినంత ముఖ్యమైనది ఏమీ కనిపించలేదు.").toString();
+            }
+            case "why":
+            case "more":
+                if (last == null) return err("none", "No tip given yet.");
+                return ok().put("tip", last.optString("say")).put("why", last.optString("why")).put("when", MindStore.clock(last.optLong("t")))
+                        .put("note", action.equals("why") ? "Tell him in one line what you saw (the 'why')." : "Explain this tip a little more, simply, from what it says; no new facts.").toString();
+            case "feedback": {
+                if (last == null) return err("none", "No tip given yet.");
+                String v = a.optString("value", "good").toLowerCase(Locale.ROOT);
+                String k = v.startsWith("block") || v.contains("వద్దు") ? "block" : v.startsWith("bad") || v.contains("నచ్చ") ? "down" : "up";
+                MindStore.feedback(c, last.optLong("id"), k);
+                return ok().put("note", "Tell him in a few words that you will remember it.").toString();
+            }
+            case "freedom": {
+                int f = Math.max(1, Math.min(3, (int) Math.round(Double.parseDouble(a.optString("value", "2").replaceAll("[^0-9.]", "").isEmpty() ? "2" : a.optString("value", "2").replaceAll("[^0-9.]", "")))));
+                prefs.sp.edit().putInt(Mind.FREE, f).apply();
+                return ok().put("freedom", f).put("learning_week", Mind.learning(c)).put("note", Mind.learning(c)
+                        ? "Tell him freedom is set to " + f + ", but the first learning week keeps it at 1 until it ends (own_mind learning_end ends it now)."
+                        : "Tell him freedom is now " + f + ".").toString();
+            }
+            case "face_off_today":
+                prefs.sp.edit().putString("mind_face_off_day", MindStore.today()).apply();
+                return ok().put("note", "Tell him: సరే, ఇవాళ ముఖం చూసి చెప్పను.").toString();
+            case "screen_coach": {
+                String r = MindScreen.startCoach(c, a.optString("task", ""));
+                return r.equals("ok") ? ok().put("note", "Tell him: సరే, 15 నిమిషాలు మీ స్క్రీన్ చూసి అవసరమైతే చెబుతాను (బ్యాంక్ / పేమెంట్ స్క్రీన్‌లు చూడను).").toString()
+                        : err(r, r.equals("no_access") ? "Jarvis's screen access (accessibility) is off: ask him to turn it on in phone Settings → Accessibility → Jarvis."
+                        : "The thinking model is not chosen yet (⚙️ → 🧠 సొంత ఆలోచన).");
+            }
+            case "screen_coach_off":
+                MindScreen.stopCoach(c);
+                return ok().put("note", "Tell him: సరే, స్క్రీన్ చూడటం ఆపాను.").toString();
+            case "learning_end":
+                Mind.endLearning(c);
+                return ok().put("note", "Tell him: సరే, నేర్చుకునే వారం ముగించాను: ఇక మీరు పెట్టిన స్వేచ్ఛతో చెబుతాను.").toString();
+            case "learning_start":
+                Mind.startLearning(c);
+                return ok().put("note", "Tell him: సరే, మళ్ళీ వారం రోజులు తక్కువగా, కార్డులుగా చెప్పి మీ 👍 / 👎 నుంచి నేర్చుకుంటాను.").toString();
+            case "wipe":
+                if (!a.optBoolean("confirmed", false)) return ok().put("note", "Ask him first: 'నేను మీ గురించి గమనించినవి, నేర్చుకున్నవి, లక్ష్యాలు అన్నీ తుడిచేయనా?' Only after yes call again with confirmed=true.").toString();
+                MindStore.wipe(c);
+                return ok().put("note", "Tell him: అన్నీ తుడిచేశాను.").toString();
+            default:
+                return ok().put("status", Mind.status(c)).put("recent", MindSpeak.recent(c, 3)).put("note", "Tell him the status in one or two short lines.").toString();
+        }
+    }
+
+    /** 🎯 his goals for the own thinking. */
+    private String mindGoal(JSONObject a) throws Exception {
+        Context c = act();
+        String action = a.optString("action", "list").trim().toLowerCase(Locale.ROOT), goal = a.optString("goal", "").trim();
+        switch (action) {
+            case "add":
+                if (goal.isEmpty()) return err("goal_missing", "Ask him what the goal is.");
+                MindStore.addGoal(c, goal, a.optString("why", ""));
+                return ok().put("note", "Tell him in one line: లక్ష్యం గుర్తుపెట్టుకున్నాను; అవసరమైనప్పుడు అడుగులు చెప్పి గుర్తుచేస్తాను"
+                        + (Mind.on(c) ? "." : " (సొంత ఆలోచన ఆన్ చేస్తేనే నేనే గుర్తుచేస్తాను).")).toString();
+            case "done":
+            case "remove": {
+                String g = MindStore.goalDone(c, goal, action.equals("remove"));
+                return g.isEmpty() ? err("not_found", "No goal matches. list shows them.") : ok().put("goal", g).put("note", action.equals("done") ? "Congratulate him in one line." : "Tell him it is removed.").toString();
+            }
+            default: {
+                JSONArray g = MindStore.goals(c);
+                return ok().put("goals", g).put("note", g.length() == 0 ? "Tell him there are no goals yet." : "Tell him his goals in one or two lines.").toString();
+            }
+        }
     }
 
     /** ⏸️ Way2News paused for a while (Anil, 20 Dec). */

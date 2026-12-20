@@ -136,7 +136,10 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
     WorkshopVoice(Owner o, Prefs p) {
         this.o = o;
         this.p = p;
+        try { Activity a = o.screen(); if (a != null) coach = new MindCoach(a, o); } catch (Throwable ignored) {} // 🧠 S12
     }
+
+    private MindCoach coach;
 
     private void ensure() {
         if (voice != null) return;
@@ -525,6 +528,7 @@ final class WorkshopVoice implements VoiceIO.Listener, Tools.Host {
     }
 
     void shutdown() {
+        if (coach != null) coach.stop();
         stopLive("away");
         stopped = true;
         generation++;

@@ -1322,6 +1322,7 @@ public class JarvisAccessibility extends AccessibilityService {
                 if (!notAnApp(p)) currentPkg = p; // "close this app" must not pick the keyboard, home screen, Settings...
             }
             if (bubble != null) bubble.onWindow(p, e.getClassName() == null ? "" : e.getClassName().toString());
+            try { MindScreen.front(this, p); } catch (Throwable ignored) {} // 🧠 booking helper / screen coach
         }
     }
 
@@ -1850,6 +1851,41 @@ public class JarvisAccessibility extends AccessibilityService {
     @Override public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
         if (bubble != null) bubble.onScreenTurned();
+    }
+
+    /** 🧠 The app in front and its words now (password boxes left out), up to max letters; null when unavailable. */
+    static String[] frontText(int max) {
+        JarvisAccessibility s = instance;
+        if (s == null) return null;
+        try {
+            AccessibilityNodeInfo root = s.getRootInActiveWindow();
+            if (root == null || root.getPackageName() == null) return null;
+            StringBuilder sb = new StringBuilder();
+            walkSafe(root, sb, 0, max);
+            return new String[]{root.getPackageName().toString(), sb.toString().trim()};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void walkSafe(AccessibilityNodeInfo n, StringBuilder sb, int depth, int max) {
+        if (n == null || sb.length() > max || depth > 40) return;
+        if (!n.isPassword()) {
+            CharSequence t = n.getText();
+            if (t == null || t.length() == 0) t = n.getContentDescription();
+            if (t != null && t.length() > 0) sb.append(t).append('\n');
+        }
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo ch = n.getChild(i);
+            if (ch != null) walkSafe(ch, sb, depth + 1, max);
+        }
+    }
+
+    /** 🧠 Locks the screen (he fell asleep watching: S30). */
+    static boolean lockScreen() {
+        JarvisAccessibility s = instance;
+        if (s == null || android.os.Build.VERSION.SDK_INT < 28) return false;
+        try { return s.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN); } catch (Exception e) { return false; }
     }
 
     private String screenText() {

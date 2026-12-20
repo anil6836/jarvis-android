@@ -266,6 +266,9 @@ final class Usage {
 
     static String currency(String p) { return GEMINI.equals(p) ? "₹" : "$"; }
 
+    /** This month's estimated dollars so far for one company (🧠 the own-thinking measures a think by the difference). */
+    static double monthUsd(String p) { SharedPreferences sp = sp(); return sp == null ? 0 : sp.getFloat("m_usd_" + p, 0); }
+
     static String name(String p) { return GEMINI.equals(p) ? "Gemini" : ANTHROPIC.equals(p) ? "Claude (Anthropic)" : VENICE.equals(p) ? "🔓 Venice.ai (స్వేచ్ఛ మెదడు)" : "OpenAI"; }
 
     /** His balance in that company's currency (₹ for Gemini, $ for the others), or 0 when not set. */

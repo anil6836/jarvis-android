@@ -133,6 +133,7 @@ public class Proactive extends BroadcastReceiver {
         try { Companion.tick(c, p, hush || MainActivity.busyTalking()); } catch (Throwable ignored) {} // V14: a caring word after a duty / a long ride
         try { Forecast.tick(c, p, hush); } catch (Throwable ignored) {}     // V15: "ఇలాగే కొనసాగితే", evenings, only when something is red
         if (!hush) { try { LaterBox.remindTick(c, p); } catch (Throwable ignored) {} } // 📬 waited an hour and he is free: one "చదవమంటారా?" (its own switch)
+        try { Mind.tick(c, p, hush); } catch (Throwable ignored) {}         // 🧠 Jarvis సొంత ఆలోచన (its own switch, off by default)
         if (!p.proactive()) return;
         try { HabitAuto.tick(c, p, hush); } catch (Throwable ignored) {} // 🔁 E: "రోజూ నేనే చేయనా?" (once per habit)
         boolean quiet = hush;
@@ -267,6 +268,7 @@ public class Proactive extends BroadcastReceiver {
     /** Speaks up. With a question, the top card asks it (voice only when locked) so Anil can answer by voice. */
     /** Returns true when the card (or the voice-only talk, or the panel he has open) took it; false when only told. */
     static boolean say(Context c, String text, String question, String context) {
+        MindStore.said(c, text + (question == null ? "" : " " + question)); // 🧠 S42
         // (Anil, 22 Oct: the panel only when he calls "Jarvis"; a question comes as the top card, or by voice when locked)
         if (question != null && !MainActivity.busyTalking() && !DutyMode.on(c)) {
             if (new Prefs(c).homeMode() || SheetActivity.idleOpen()) { // (the tablet, or the panel he opened and is quiet: it asks there)

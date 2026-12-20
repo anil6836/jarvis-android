@@ -356,6 +356,7 @@ public class MainActivity extends Activity implements Tools.Host, VoiceIO.Listen
 
     @Override protected void onResume() {
         super.onResume();
+        try { MindFace.refresh(this); } catch (Throwable ignored) {} // 🧠 S29: a camera service may start only while Jarvis is on screen
         TopCard.stepAsideExceptCall(); // a message card talking at the top stops: this screen talks now (a ringing call's card stays)
         Ui.loadTheme(this);
         if (builtTheme != Ui.themeVersion) { recreate(); return; } // the theme changed while this screen was open

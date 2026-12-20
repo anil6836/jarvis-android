@@ -34,6 +34,16 @@ final class Prefs {
         return p;
     }
 
+    /** 🧠 The model he chose for Jarvis's own thinking (Settings → 🧠 సొంత ఆలోచన), or null when none is chosen. */
+    static Prefs mind(Context c) {
+        Prefs p = new Prefs(c);
+        String pr = p.sp.getString("mind_provider", "").trim(), m = p.sp.getString("mind_model", "").trim();
+        if (pr.isEmpty() || m.isEmpty()) return null;
+        p.overProvider = pr;
+        p.overModel = m;
+        return p;
+    }
+
     String name() { return sp.getString("name", "Anil"); }
     String provider() { return overProvider != null ? overProvider : sp.getString("provider", OPENAI); }
     boolean isOpenAi() { return OPENAI.equals(provider()); }
