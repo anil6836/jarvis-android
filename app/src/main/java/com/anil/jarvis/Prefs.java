@@ -305,7 +305,11 @@ final class Prefs {
     /** Habits: ask at night whether he did them (hour, -1 = off). */
     int habitHour() { return sp.getInt("habit_hour", 21); }
     /** After asking about a cough, how long before asking again (minutes; default 1 hour). */
-    int coughGapMinutes() { return Math.max(10, Math.min(24 * 60, sp.getInt("cough_gap_min", 60))); }
+    int coughGapMinutes() {
+        // (Anil, 20 Dec, "B": ask about a cough / sneeze once a day. Moved once for him; he can still pick a shorter gap in Settings.)
+        if (!sp.getBoolean("cough_gap_b", false)) sp.edit().putInt("cough_gap_min", 24 * 60).putBoolean("cough_gap_b", true).apply();
+        return Math.max(10, Math.min(24 * 60, sp.getInt("cough_gap_min", 24 * 60)));
+    }
     static String gapText(int min) {
         if (min >= 24 * 60) return "రోజుకి ఒకసారి";
         if (min % 60 == 0) return (min / 60) + (min == 60 ? " గంట" : " గంటలు");

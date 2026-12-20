@@ -561,7 +561,7 @@ final class CoughDetector {
         Prefs p = new Prefs(ctx);
         boolean sneeze = kind.equals("sneeze");
         long now = System.currentTimeMillis(), gap = p.coughGapMinutes() * 60000L;
-        if (now - p.sp.getLong(sneeze ? "sneeze_asked" : "cough_asked", 0) < gap) return;
+        if (!gapOver(now, p.sp.getLong(sneeze ? "sneeze_asked" : "cough_asked", 0), gap)) return;
         // the other one was asked about just now (the same cold): not two questions in a row
         if (now - p.sp.getLong(sneeze ? "cough_asked" : "sneeze_asked", 0) < 3 * 60000L) return;
         if (p.night() || CallControl.busyWithCall() || MainActivity.busyTalking() || Rest.resting(ctx) || CrashAlert.active) return;
@@ -588,9 +588,11 @@ final class CoughDetector {
         String timesKey = sneeze ? "sneeze_times_today" : "cough_times_today", dayKey = sneeze ? "sneeze_day" : "cough_day";
         boolean sameDay = java.time.LocalDate.now().toString().equals(p.sp.getString(dayKey, ""));
         int times = sameDay ? p.sp.getInt(timesKey, 0) + 1 : 1;
-        int streak = sneeze ? 0 : CoughLog.streak(ctx), today = CoughLog.count(ctx, java.time.LocalDate.now(), kind);
-        // coughing for days: say so and offer the doctor's summary
-        String[][] lines = sneeze ? (times > 1 ? SNEEZE_AGAIN : SNEEZE_ASK) : streak >= 3 ? COUGH_DAYS : (times > 1 ? COUGH_AGAIN : COUGH_ASK);
+        int streak = sneeze ? 0 : CoughLog.heavyStreak(ctx), today = CoughLog.count(ctx, java.time.LocalDate.now(), kind);
+        // days of real coughing: a soft word about a doctor, at most once in 3 days (Anil, 20 Dec)
+        boolean doctor = !sneeze && CoughLog.doctorDue(ctx);
+        if (doctor) CoughLog.doctorSaid(ctx);
+        String[][] lines = sneeze ? (times > 1 ? SNEEZE_AGAIN : SNEEZE_ASK) : doctor ? COUGH_DAYS : (times > 1 ? COUGH_AGAIN : COUGH_ASK);
         // a different one each time: never the same words twice in a row
         String key = sneeze ? "sneeze_line" : "cough_line";
         int lastLine = p.sp.getInt(key, -1), i;
@@ -599,14 +601,14 @@ final class CoughDetector {
                 .putInt(timesKey, times).putString(dayKey, java.time.LocalDate.now().toString()).apply();
         String what = sneeze ? "sneezing" : "coughing";
         String hint = " [health: Jarvis's microphone just heard him " + what + (times > 1 ? " (Jarvis already asked " + (times - 1) + " time(s) about it today)" : "")
-                + " (heard " + today + " " + (sneeze ? "sneezes" : "coughs") + " today" + (streak > 1 ? "; coughing " + streak + " days in a row" : "") + ")"
+                + " (heard " + today + " " + (sneeze ? "sneezes" : "coughs") + " today" + (streak > 1 ? "; coughing a lot " + streak + " days in a row" : "") + ")"
                 + ". If he says he took a tablet or syrup -> cough_log took_medicine (name; every_hours only if he wants the next dose reminded). "
                 + "Other symptoms he mentions (fever, phlegm, throat pain) -> also cough_log note, for the doctor's summary. "
-                + (streak >= 3 ? "As it is " + streak + " days, gently suggest a doctor and offer the doctor's summary PDF (cough_log report). " : "")
+                + (doctor ? "As it is " + streak + " days, gently and in a few soft words suggest seeing a doctor when he can, and offer to get the details ready (cough_log report). "
+                          : "Do not bring up a doctor or a report yourself this time (only if he asks). ")
                 + (sneeze ? sneezeInsight() : "")
                 + ". If he says yes or tells what is wrong, use health_advice (" + (sneeze ? "cold" : "cough") + " / what he says): home remedies first; "
-                + "the tablet name and how to take it when he asks; which doctor if it does not settle"
-                + (times > 2 ? "; as it keeps coming back today, gently suggest seeing a doctor" : "")
+                + "the tablet name and how to take it when he asks; which doctor only if he asks"
                 + ". If he says it was not a " + (sneeze ? "sneeze but a cough" : "cough but a sneeze") + " (or neither), call health_advice with heard='"
                 + (sneeze ? "cough" : "sneeze") + "' (or 'none') so Jarvis learns his sound, say sorry in a few words, then ask about what it really was. "
                 + "If he says no / వద్దు / I'm fine, just say okay, in a few warm words.]";
@@ -640,11 +642,21 @@ final class CoughDetector {
             {"%s, ఇవాళ దగ్గు ఎక్కువగానే ఉంది.", "గోరువెచ్చని నీళ్లు, ఆవిరి పట్టడం చేశారా? టాబ్లెట్ కావాలా?"},
             {"%s, మళ్లీ దగ్గు వినిపిస్తోంది.", "జ్వరం ఏమైనా ఉందా? ఏం చేయాలో చెప్పమంటారా?"},
     };
-    /** Coughing 3 days or more. */
+    /** 3 days or more of real coughing; said at most once in 3 days, softly (Anil, 20 Dec). */
     private static final String[][] COUGH_DAYS = {
-            {"%s, కొన్ని రోజులుగా దగ్గు తగ్గట్లేదు.", "ఒకసారి డాక్టర్‌కి చూపిస్తే మంచిది. డాక్టర్ కోసం దగ్గు రిపోర్ట్ తయారు చేయనా?"},
-            {"%s, దగ్గు ఇంకా వస్తూనే ఉంది.", "రోజులు గడుస్తున్నాయి, డాక్టర్‌ని చూస్తారా? రోజువారీ దగ్గు లెక్కతో రిపోర్ట్ ఇవ్వనా?"},
+            {"%s, ఈ మధ్య దగ్గు తరచుగా వస్తోంది.", "వీలున్నప్పుడు ఒకసారి డాక్టర్‌కి చూపించుకుంటే మంచిది. కావాలంటే వివరాలు సిద్ధం చేస్తాను."},
+            {"%s, కొన్ని రోజులుగా దగ్గు పూర్తిగా తగ్గలేదు.", "తీరిక దొరికినప్పుడు డాక్టర్‌ని ఒకసారి కలిస్తే మంచిది. అవసరమైతే నేను సహాయం చేస్తాను."},
     };
+
+    /** May Jarvis ask again? A gap of a day or more = once per calendar day (asked yesterday evening may ask this morning). */
+    static boolean gapOver(long now, long lastAsked, long gapMs) {
+        if (gapMs >= 24 * 3600_000L) {
+            java.time.ZoneId z = java.time.ZoneId.systemDefault();
+            return lastAsked <= 0 || !java.time.Instant.ofEpochMilli(lastAsked).atZone(z).toLocalDate()
+                    .equals(java.time.Instant.ofEpochMilli(now).atZone(z).toLocalDate());
+        }
+        return now - lastAsked >= gapMs;
+    }
     private static final String[][] SNEEZE_ASK = {
             {"%s, తుమ్మారు, జలుబు చేసిందా?", "ఏమైనా సమస్య ఉందా? ముందు ఇంటి చిట్కాలు చెప్పనా, లేక జలుబు టాబ్లెట్ పేరు చెప్పనా?"},
             {"%s, తుమ్ము వినిపించింది. బాగున్నారా?", "జలుబా, లేక దుమ్ము అలర్జీనా? ఆవిరి పట్టడం లాంటి చిట్కా చెప్పనా?"},

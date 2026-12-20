@@ -193,14 +193,35 @@ final class CoughLog {
         return n;
     }
 
-    /** Days in a row (up to today, or up to yesterday if none yet today) with 2 or more coughs. */
-    static int streak(Context c) {
+    /** Days in a row (up to today, or up to yesterday if none yet today) with 2 or more coughs. (The doctor's summary keeps this.) */
+    static int streak(Context c) { return streak(c, 2); }
+
+    /** A day of real coughing, for what Jarvis says out loud (Anil, 20 Dec: two coughs a day made "days of coughing" and a doctor talk every time). */
+    static final int HEAVY_DAY = 10;
+    /** The doctor talk comes at most once in this many days. */
+    static final long DOCTOR_GAP_MS = 3 * 24 * 3600_000L;
+
+    /** Days in a row with real coughing (HEAVY_DAY or more coughs heard). */
+    static int heavyStreak(Context c) { return streak(c, HEAVY_DAY); }
+
+    private static int streak(Context c, int min) {
         LocalDate d = LocalDate.now();
-        if (count(c, d, "cough") < 2) d = d.minusDays(1);
+        if (count(c, d, "cough") < min) d = d.minusDays(1);
         int n = 0;
-        while (n < 60 && count(c, d, "cough") >= 2) { n++; d = d.minusDays(1); }
+        while (n < 60 && count(c, d, "cough") >= min) { n++; d = d.minusDays(1); }
         return n;
     }
+
+    /** 3 or more days of real coughing, and no doctor talk in the last 3 days. */
+    static boolean doctorDue(Context c) {
+        return doctorDue(heavyStreak(c), System.currentTimeMillis(), sp(c).getLong("doctor_at", 0));
+    }
+
+    static boolean doctorDue(int heavyDays, long now, long lastDoctor) {
+        return heavyDays >= 3 && now - lastDoctor >= DOCTOR_GAP_MS;
+    }
+
+    static void doctorSaid(Context c) { sp(c).edit().putLong("doctor_at", System.currentTimeMillis()).apply(); }
 
     private static String dayName(LocalDate d) {
         LocalDate t = LocalDate.now();
@@ -389,12 +410,16 @@ final class CoughLog {
             sp(c).edit().remove("check_at").apply();
             if (p.night() || CallControl.busyWithCall() || Rest.resting(c) || MainActivity.busyTalking() || p.driving()) { scheduleCheck(c, 3600_000L); return; }
             int today = count(c, LocalDate.now(), "cough");
-            int days = streak(c);
+            int days = heavyStreak(c);
+            boolean doctor = doctorDue(c);
+            if (doctor) doctorSaid(c);
             Proactive.say(c, p.name() + ", దగ్గు ఎలా ఉంది? కొంచెం తగ్గిందా?", "తగ్గకపోతే ఇంకో చిట్కా చెప్పనా?",
                     " [health: Jarvis is checking on his cough after the medicine (today the microphone heard " + today + " coughs"
-                            + (days > 1 ? "; coughing " + days + " days in a row" : "") + "). If he says it is better / తగ్గింది -> cough_log better, then a warm line. "
-                            + "If not better: health_advice (cough) home remedies again; if 3 or more days, gently suggest a doctor and offer the doctor's summary (cough_log report). "
-                            + "If he took another dose now -> cough_log took_medicine.]");
+                            + (days > 1 ? "; coughing a lot " + days + " days in a row" : "") + "). If he says it is better / తగ్గింది -> cough_log better, then a warm line. "
+                            + "If not better: health_advice (cough) home remedies again"
+                            + (doctor ? "; gently, in a few soft words, suggest seeing a doctor when he can and offer to get the details ready (cough_log report)"
+                                      : "; do not bring up a doctor or a report yourself this time (only if he asks)")
+                            + ". If he took another dose now -> cough_log took_medicine.]");
             return;
         }
         JSONObject d = null;
